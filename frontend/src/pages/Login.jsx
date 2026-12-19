@@ -1,0 +1,118 @@
+import { useState } from 'react'
+import { Navigate } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
+import { emailId } from '../auth/emailId'
+import { Button, Field, Spinner } from '../components/ui'
+import { useDocumentTitle } from '../hooks'
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function DevLogin() {
+  const { loginDev } = useAuth()
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  // Dev login has no password and is for local demos only.
+  async function continueWithEmail(e) {
+    e.preventDefault()
+    const normalizedEmail = email.trim().toLowerCase()
+    if (!EMAIL_PATTERN.test(normalizedEmail)) {
+      setError('Enter a valid e-mail address.')
+      return
+    }
+
+    setEmail(normalizedEmail)
+    setError('')
+    setBusy(true)
+    try {
+      const id = await emailId(normalizedEmail)
+      await loginDev({ id, email: normalizedEmail })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start e-mail login. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={continueWithEmail} noValidate className="card p-5 space-y-4">
+      <Field label="E-mail" hint="Use any e-mail address you can access" error={error}>
+        {(p) => <input {...p} className="input min-h-[44px]" type="email" required autoComplete="email"
+                       placeholder="yourname@gmail.com" value={email}
+                       onChange={(e) => { setEmail(e.target.value); setError('') }} />}
+      </Field>
+      <Button type="submit" loading={busy} className="min-h-[44px]">Continue</Button>
+    </form>
+  )
+}
+
+function SupabaseLogin() {
+  const { signInSupabase, signUpSupabase } = useAuth()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+
+  async function submit(kind) {
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      if (kind === 'in') await signInSupabase(email.trim(), password)
+      else {
+        const result = await signUpSupabase(email.trim(), password)
+        if (result.needsConfirmation) setMessage('Check your inbox and confirm your e-mail address, then sign in.')
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="card p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); submit('in') }}>
+      <Field label="E-mail" hint="Use any e-mail address you can access">
+        {(p) => <input {...p} className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />}
+      </Field>
+      <Field label="Password" hint="At least 6 characters.">
+        {(p) => <input {...p} className="input" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />}
+      </Field>
+      {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
+      {message && <p role="status" className="text-green-800 text-sm">{message}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" loading={busy}>Sign in</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => submit('up')}>Create account</Button>
+      </div>
+    </form>
+  )
+}
+
+export default function Login() {
+  useDocumentTitle('Log in')
+  const { status, mode, profile } = useAuth()
+  if (status === 'loading') return <div className="max-w-md mx-auto p-6"><Spinner /></div>
+  if (status === 'ready') return <Navigate to={profile ? '/' : '/onboarding'} replace />
+
+  return (
+    <div className="min-h-screen">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
+        <div className="flex items-center gap-3 mb-6">
+          <img src="/favicon.svg" alt="" width="40" height="40" />
+          <span className="text-xl font-bold text-brand-900">ACE TeamUp</span>
+        </div>
+        <h1 className="mb-2">Find the right team for your next hackathon</h1>
+        <p className="text-ink-soft mb-8 max-w-xl">
+          Tell us what you are good at. We suggest teammates from other colleges who fill the gaps in your team,
+          and we explain every suggestion.
+        </p>
+        {mode === 'dev' ? <DevLogin /> : <SupabaseLogin />}
+        <p className="text-xs text-ink-soft mt-10">
+          Proposed extension for AllCollegeEvent.com. Independent prototype with sample data. Not official ACE UI.
+        </p>
+      </div>
+    </div>
+  )
+}
