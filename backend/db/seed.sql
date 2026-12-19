@@ -1,3 +1,5 @@
+BEGIN;
+
 -- ============================================================================
 -- ACE TeamUp - SAMPLE DATA FOR DEMONSTRATION
 -- Every student, college, e-mail and event below is fictional (is_sample = true).
@@ -75,22 +77,22 @@ WHERE e.name LIKE 'Green Tech%';
 -- ---------- Sample students (16, all fictional) -----------------------------
 INSERT INTO students (id, name, email, college, email_verified, phone, bio, visibility,
                       projects_count, competitions_count, is_sample) VALUES
- ('00000000-0000-0000-0000-000000000001','Arjun Kumar',   'arjun@sample-a.ac.in',  'Sample Institute of Technology A', true,'+91 90000 00001','ML student with a healthcare model idea.','everyone',3,2,true),
- ('00000000-0000-0000-0000-000000000002','Priya Sharma',  'priya@sample-b.ac.in',  'Sample Engineering College B',     true,'+91 90000 00002','Frontend developer who loves clean UIs.','everyone',4,1,true),
- ('00000000-0000-0000-0000-000000000003','Meera Nair',    'meera@sample-c.ac.in',  'Sample College of Design C',       true,'+91 90000 00003','UI/UX designer, prototypes in Figma.','everyone',5,2,true),
- ('00000000-0000-0000-0000-000000000004','Kiran Raj',     'kiran@sample-d.ac.in',  'Sample University D',              true,'+91 90000 00004','Research and presentations.','everyone',2,3,true),
- ('00000000-0000-0000-0000-000000000005','Rahul Verma',   'rahul@sample-e.ac.in',  'Sample Institute of Technology E', true,'+91 90000 00005','Deep learning enthusiast.','everyone',4,2,true),
- ('00000000-0000-0000-0000-000000000006','Divya Menon',   'divya@sample-b.ac.in',  'Sample Engineering College B',     true,'+91 90000 00006','Backend and databases.','everyone',5,1,true),
- ('00000000-0000-0000-0000-000000000007','Sanjay Iyer',   'sanjay@sample-f.ac.in', 'Sample College F',                 true,'+91 90000 00007','Frontend, weekday evenings only.','everyone',2,0,true),
- ('00000000-0000-0000-0000-000000000008','Anita Das',     'anita@sample-c.ac.in',  'Sample College of Design C',       true,'+91 90000 00008','Learning UI design.','everyone',2,0,true),
- ('00000000-0000-0000-0000-000000000009','Vikram Singh',  'vikram@sample-a.ac.in', 'Sample Institute of Technology A', true,'+91 90000 00009','Presenter and storyteller.','everyone',1,2,true),
- ('00000000-0000-0000-0000-000000000010','Nisha Patel',   'nisha@sample-d.ac.in',  'Sample University D',              true,'+91 90000 00010','NLP projects.','everyone',3,1,true),
- ('00000000-0000-0000-0000-000000000011','Farhan Ali',    'farhan@sample-e.ac.in', 'Sample Institute of Technology E', true,'+91 90000 00011','Backend learner.','everyone',2,0,true),
- ('00000000-0000-0000-0000-000000000012','Lakshmi Rao',   'lakshmi@sample-f.ac.in','Sample College F',                 true,'+91 90000 00012','Researcher and technical writer.','everyone',3,1,true),
- ('00000000-0000-0000-0000-000000000013','Ravi Teja',     'ravi@sample-b.ac.in',   'Sample Engineering College B',     true,'+91 90000 00013','Hidden profile (privacy test).','hidden',4,2,true),
- ('00000000-0000-0000-0000-000000000014','Sneha Pillai',  'sneha@sample-a.ac.in',  'Sample Institute of Technology A', true,'+91 90000 00014','Beginner frontend.','everyone',1,0,true),
- ('00000000-0000-0000-0000-000000000015','Imran Khan',    'imran@sample-d.ac.in',  'Sample University D',              true,'+91 90000 00015','Backend developer.','everyone',4,1,true),
- ('00000000-0000-0000-0000-000000000016','Pooja Reddy',   'pooja@sample-c.ac.in',  'Sample College of Design C',       true,'+91 90000 00016','Designer, weekdays only.','event_only',3,1,true);
+ ('00000000-0000-0000-0000-000000000001','Arjun Kumar',   'arjun@sample-a.ac.in',  'Sample Institute of Technology A', false,'+91 90000 00001','ML student with a healthcare model idea.','everyone',3,2,true),
+ ('00000000-0000-0000-0000-000000000002','Priya Sharma',  'priya@sample-b.ac.in',  'Sample Engineering College B',     false,'+91 90000 00002','Frontend developer who loves clean UIs.','everyone',4,1,true),
+ ('00000000-0000-0000-0000-000000000003','Meera Nair',    'meera@sample-c.ac.in',  'Sample College of Design C',       false,'+91 90000 00003','UI/UX designer, prototypes in Figma.','everyone',5,2,true),
+ ('00000000-0000-0000-0000-000000000004','Kiran Raj',     'kiran@sample-d.ac.in',  'Sample University D',              false,'+91 90000 00004','Research and presentations.','everyone',2,3,true),
+ ('00000000-0000-0000-0000-000000000005','Rahul Verma',   'rahul@sample-e.ac.in',  'Sample Institute of Technology E', false,'+91 90000 00005','Deep learning enthusiast.','everyone',4,2,true),
+ ('00000000-0000-0000-0000-000000000006','Divya Menon',   'divya@sample-b.ac.in',  'Sample Engineering College B',     false,'+91 90000 00006','Backend and databases.','everyone',5,1,true),
+ ('00000000-0000-0000-0000-000000000007','Sanjay Iyer',   'sanjay@sample-f.ac.in', 'Sample College F',                 false,'+91 90000 00007','Frontend, weekday evenings only.','everyone',2,0,true),
+ ('00000000-0000-0000-0000-000000000008','Anita Das',     'anita@sample-c.ac.in',  'Sample College of Design C',       false,'+91 90000 00008','Learning UI design.','everyone',2,0,true),
+ ('00000000-0000-0000-0000-000000000009','Vikram Singh',  'vikram@sample-a.ac.in', 'Sample Institute of Technology A', false,'+91 90000 00009','Presenter and storyteller.','everyone',1,2,true),
+ ('00000000-0000-0000-0000-000000000010','Nisha Patel',   'nisha@sample-d.ac.in',  'Sample University D',              false,'+91 90000 00010','NLP projects.','everyone',3,1,true),
+ ('00000000-0000-0000-0000-000000000011','Farhan Ali',    'farhan@sample-e.ac.in', 'Sample Institute of Technology E', false,'+91 90000 00011','Backend learner.','everyone',2,0,true),
+ ('00000000-0000-0000-0000-000000000012','Lakshmi Rao',   'lakshmi@sample-f.ac.in','Sample College F',                 false,'+91 90000 00012','Researcher and technical writer.','everyone',3,1,true),
+ ('00000000-0000-0000-0000-000000000013','Ravi Teja',     'ravi@sample-b.ac.in',   'Sample Engineering College B',     false,'+91 90000 00013','Hidden profile (privacy test).','hidden',4,2,true),
+ ('00000000-0000-0000-0000-000000000014','Sneha Pillai',  'sneha@sample-a.ac.in', 'Sample Institute of Technology A', false,'+91 90000 00014','Beginner frontend.','everyone',1,0,true),
+ ('00000000-0000-0000-0000-000000000015','Imran Khan',    'imran@sample-d.ac.in',  'Sample University D',              false,'+91 90000 00015','Backend developer.','everyone',4,1,true),
+ ('00000000-0000-0000-0000-000000000016','Pooja Reddy',   'pooja@sample-c.ac.in',  'Sample College of Design C',       false,'+91 90000 00016','Designer, weekdays only.','event_only',3,1,true);
 
 -- Skills: (student, skill, level, proof_link)
 INSERT INTO student_skills (student_id, skill_id, level, proof_link)
@@ -260,3 +262,5 @@ INSERT INTO team_notes (id, team_id, title, body, updated_by) VALUES
  ('20000000-0000-0000-0000-000000000021','10000000-0000-0000-0000-000000000001',
   'Prototype decisions (sample)','Keep the first demo focused on the core health-assistant flow.',
   '00000000-0000-0000-0000-000000000001');
+
+COMMIT;
