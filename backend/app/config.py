@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     auth_mode: str = "dev"  # "dev" or "supabase"
     supabase_jwt_secret: str = ""
+    supabase_url: str = "https://ydmaxcgqtrshlguemucy.supabase.co"
     max_invites_per_day: int = 10
     invite_expiry_days: int = 7
     cors_origins: str = "http://localhost:5173"
