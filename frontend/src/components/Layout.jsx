@@ -3,6 +3,7 @@ import { NavLink, Link, Outlet, useLocation } from 'react-router-dom'
 import { Bell, Home, Search, Users, Mail, UserRound, LogOut, MessageSquare, UserRoundPlus } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { chats, connections, invitations, notifications } from '../api/endpoints'
+import { useToast } from './Toast'
 import AgentPanel from './AgentPanel'
 
 const NAV = [
@@ -61,8 +62,17 @@ function Badge({ count, label }) {
 
 export default function Layout() {
   const { profile, logout } = useAuth()
+  const toast = useToast()
   const badges = useBadges()
   const [agentOpen, setAgentOpen] = useState(false)
+
+  async function handleLogout() {
+    try {
+      await logout()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not log out cleanly.')
+    }
+  }
 
   return (
     <div className="min-h-screen md:flex">
@@ -107,7 +117,7 @@ export default function Layout() {
                 )}
               </Link>
               <span className="hidden sm:block text-sm font-medium px-2 max-w-[10rem] truncate">{profile?.name}</span>
-              <button className="btn-ghost !px-3" onClick={logout} aria-label="Log out">
+              <button className="btn-ghost !px-3" onClick={handleLogout} aria-label="Log out">
                 <LogOut size={20} aria-hidden="true" />
                 <span className="hidden sm:inline">Log out</span>
               </button>

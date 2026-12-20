@@ -50,11 +50,14 @@ for local demos; switch to Supabase sign-in for real use.
 
 Production build: `npm run build` (output in `dist/`).
 
-### Supabase sign-in (optional)
+### Supabase authentication (optional)
 
 Set `VITE_AUTH_MODE=supabase`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the anon key is meant to be public;
 never put a service key in a `VITE_` variable), and run the backend with `AUTH_MODE=supabase`. **This path is not tested
-against a real Supabase project.** Check sign-up and sign-in on your own project, and keep e-mail confirmation on.
+against a real Supabase project.** Enable email confirmations in Supabase and configure the signup email template to
+include its one-time verification code (`{{ .Token }}`). The app verifies that code on `/verify-email`; verified
+students can then sign in with their email and password. Add the deployed `/reset-password` URL to the Supabase
+project's allowed redirect URLs for password recovery. No college-domain allowlist is applied by the app.
 Dev login must never be used on a public website.
 
 ## Design notes

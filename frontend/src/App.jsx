@@ -2,6 +2,7 @@ import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
 import { Spinner } from './components/ui'
+import { ForgotPassword, ResetPassword, VerifyEmail } from './pages/AuthPages'
 import Browse from './pages/Browse'
 import Connections from './pages/Connections'
 import Dashboard from './pages/Dashboard'
@@ -53,6 +54,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route element={<RequireAuth />}>
         <Route path="/onboarding" element={<Onboarding />} />
         <Route element={<RequireProfile />}>

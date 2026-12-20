@@ -1,0 +1,172 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
+
+const { supabaseMock, studentsMock } = vi.hoisted(() => ({
+  supabaseMock: {
+    auth: {
+      getSession: vi.fn(),
+      onAuthStateChange: vi.fn(),
+      signInWithPassword: vi.fn(),
+      signUp: vi.fn(),
+      verifyOtp: vi.fn(),
+      resetPasswordForEmail: vi.fn(),
+      updateUser: vi.fn(),
+      signOut: vi.fn(),
+    },
+  },
+  studentsMock: { me: vi.fn() },
+}))
+
+vi.mock('../auth/supabaseClient', () => ({ supabase: supabaseMock }))
+vi.mock('../api/endpoints', () => ({ students: studentsMock }))
+
+let AuthProvider
+let useAuth
+let Login
+let VerifyEmail
+let ForgotPassword
+let ResetPassword
+
+beforeAll(async () => {
+  vi.stubEnv('VITE_AUTH_MODE', 'supabase')
+  ;({ AuthProvider, useAuth } = await import('../auth/AuthContext'))
+  ;({ default: Login } = await import('../pages/Login'))
+  ;({ VerifyEmail, ForgotPassword, ResetPassword } = await import('../pages/AuthPages'))
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null } })
+  supabaseMock.auth.onAuthStateChange.mockReturnValue({
+    data: { subscription: { unsubscribe: vi.fn() } },
+  })
+  supabaseMock.auth.signUp.mockResolvedValue({
+    data: { session: null, user: { id: 'student-1', email: 'student@example.com' } },
+    error: null,
+  })
+  supabaseMock.auth.signInWithPassword.mockResolvedValue({
+    data: {
+      session: { access_token: 'signed-in-token', user: { id: 'student-1', email: 'student@example.com' } },
+      user: { id: 'student-1', email: 'student@example.com' },
+    },
+    error: null,
+  })
+  supabaseMock.auth.verifyOtp.mockResolvedValue({
+    data: {
+      session: { access_token: 'verified-token', user: { id: 'student-1', email: 'student@example.com' } },
+      user: { id: 'student-1', email: 'student@example.com' },
+    },
+    error: null,
+  })
+  supabaseMock.auth.resetPasswordForEmail.mockResolvedValue({ error: null })
+  supabaseMock.auth.updateUser.mockResolvedValue({ error: null })
+  supabaseMock.auth.signOut.mockResolvedValue({ error: null })
+  studentsMock.me.mockResolvedValue({ id: 'student-1', name: 'Student' })
+})
+
+function TestRoutes() {
+  const { status, logout } = useAuth()
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/" element={status === 'loading'
+        ? <div>Loading</div>
+        : status === 'ready'
+          ? <div><h1>Home</h1><button onClick={() => logout().catch(() => {})}>Log out test</button></div>
+          : <Navigate to="/login" replace />} />
+    </Routes>
+  )
+}
+
+function renderAuth(initialEntry) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <AuthProvider><TestRoutes /></AuthProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe('Supabase authentication flows', () => {
+  it('lets an existing verified user sign in with email and password', async () => {
+    renderAuth('/login')
+    await userEvent.type(await screen.findByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    expect(supabaseMock.auth.signInWithPassword).toHaveBeenCalledWith({
+      email: 'student@example.com',
+      password: 'secure-pass',
+    })
+    expect(supabaseMock.auth.verifyOtp).not.toHaveBeenCalled()
+  })
+
+  it('creates an account, verifies its OTP, and navigates to Home', async () => {
+    renderAuth('/login')
+    await userEvent.type(await screen.findByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+
+    expect(await screen.findByRole('heading', { name: 'Verify your e-mail' })).toBeInTheDocument()
+    expect(supabaseMock.auth.signUp).toHaveBeenCalledWith({
+      email: 'student@example.com',
+      password: 'secure-pass',
+    })
+    await userEvent.type(screen.getByLabelText('Verification code'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Verify e-mail' }))
+
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    expect(supabaseMock.auth.verifyOtp).toHaveBeenCalledWith({
+      email: 'student@example.com',
+      token: '123456',
+      type: 'email',
+    })
+  })
+
+  it('requests a password-reset link with the app reset route as redirect', async () => {
+    renderAuth('/forgot-password')
+    await userEvent.type(await screen.findByLabelText('E-mail'), 'student@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/password reset link is on its way/i)
+    expect(supabaseMock.auth.resetPasswordForEmail).toHaveBeenCalledWith(
+      'student@example.com',
+      { redirectTo: `${window.location.origin}/reset-password` },
+    )
+  })
+
+  it('requires matching passwords before updating the Supabase password', async () => {
+    renderAuth('/reset-password')
+    await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'different-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Passwords do not match.')
+    expect(supabaseMock.auth.updateUser).not.toHaveBeenCalled()
+
+    await userEvent.clear(screen.getByLabelText('Confirm new password'))
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Your password has been updated.')
+    expect(supabaseMock.auth.updateUser).toHaveBeenCalledWith({ password: 'secure-pass' })
+  })
+
+  it('clears local auth state and returns to login even if Supabase reports a logout error', async () => {
+    supabaseMock.auth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'old-token', user: { id: 'student-1', email: 'student@example.com' } } },
+    })
+    supabaseMock.auth.signOut.mockResolvedValue({ error: new Error('Remote sign-out failed') })
+    renderAuth('/')
+
+    await screen.findByRole('heading', { name: 'Home' })
+    await userEvent.click(screen.getByRole('button', { name: 'Log out test' }))
+
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(supabaseMock.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Home' })).not.toBeInTheDocument())
+  })
+})

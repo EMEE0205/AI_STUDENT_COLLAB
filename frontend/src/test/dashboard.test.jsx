@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import Dashboard from '../pages/Dashboard'
 import Layout from '../components/Layout'
+import { ToastProvider } from '../components/Toast'
 
 vi.mock('../auth/AuthContext', () => ({
   useAuth: () => ({ profile: { id: 'student-1', name: 'Arjun' }, logout: () => {} }),
@@ -22,13 +23,15 @@ vi.mock('../components/AgentPanel', () => ({
 
 it('shows only the Find teammates action in the Home page hero', async () => {
   render(
-    <MemoryRouter initialEntries={['/']}>
-      <Routes>
-        <Route path="/" element={<Layout />}>
-          <Route index element={<Dashboard />} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<Layout />}>
+            <Route index element={<Dashboard />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
   )
 
   const heading = await screen.findByRole('heading', { name: /Hi Arjun, who is on your team/ })

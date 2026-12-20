@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { emailId } from '../auth/emailId'
 import { Button, Field, Spinner } from '../components/ui'
@@ -49,6 +49,7 @@ function DevLogin() {
 
 function SupabaseLogin() {
   const { signInSupabase, signUpSupabase } = useAuth()
+  const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -62,8 +63,9 @@ function SupabaseLogin() {
     try {
       if (kind === 'in') await signInSupabase(email.trim(), password)
       else {
-        const result = await signUpSupabase(email.trim(), password)
-        if (result.needsConfirmation) setMessage('Check your inbox and confirm your e-mail address, then sign in.')
+        const normalizedEmail = email.trim().toLowerCase()
+        await signUpSupabase(normalizedEmail, password)
+        navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`)
       }
     } catch (err) {
       setError(err.message)
@@ -86,6 +88,9 @@ function SupabaseLogin() {
         <Button type="submit" loading={busy}>Sign in</Button>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => submit('up')}>Create account</Button>
       </div>
+      <p className="text-sm">
+        <Link to="/forgot-password" className="text-brand-700 underline">Forgot password?</Link>
+      </p>
     </form>
   )
 }

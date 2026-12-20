@@ -53,12 +53,14 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
+    let signOutError
     if (AUTH_MODE === 'supabase') {
       try {
         const { supabase } = await import('./supabaseClient')
-        await supabase.auth.signOut()
-      } catch {
-        /* ignore */
+        const { error } = await supabase.auth.signOut({ scope: 'local' })
+        if (error) signOutError = error
+      } catch (error) {
+        signOutError = error
       }
     }
     saveDevUser(null)
@@ -67,6 +69,9 @@ export function AuthProvider({ children }) {
     setIdentity(null)
     setProfile(null)
     setStatus('anonymous')
+    if (signOutError) {
+      throw new Error(`Could not clear the Supabase session: ${signOutError.message || signOutError}`)
+    }
   }, [])
 
   // tell the API client how to identify the student
@@ -170,12 +175,44 @@ export function AuthProvider({ children }) {
       const { supabase } = await import('./supabaseClient')
       const { data, error } = await supabase.auth.signUp({ email, password })
       if (error) throw new Error(error.message)
-      if (!data.session) return { needsConfirmation: true }
+      if (data.session) {
+        throw new Error('Email OTP confirmation is not enabled. Enable email confirmations in Supabase before allowing sign-up.')
+      }
+    },
+    [],
+  )
+
+  const verifyEmailOtpSupabase = useCallback(
+    async (email, token) => {
+      const { supabase } = await import('./supabaseClient')
+      const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' })
+      if (error) throw new Error(error.message)
+      if (!data.session || !data.user) {
+        throw new Error('Email verification did not create an authenticated session. Please try again.')
+      }
       sessionRef.current = data.session
       await startSession({ id: data.user.id, email: data.user.email })
-      return { needsConfirmation: false }
     },
     [startSession],
+  )
+
+  const requestPasswordResetSupabase = useCallback(
+    async (email) => {
+      const { supabase } = await import('./supabaseClient')
+      const redirectTo = new URL('/reset-password', window.location.origin).toString()
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo })
+      if (error) throw new Error(error.message)
+    },
+    [],
+  )
+
+  const updatePasswordSupabase = useCallback(
+    async (password) => {
+      const { supabase } = await import('./supabaseClient')
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw new Error(error.message)
+    },
+    [],
   )
 
   const value = useMemo(
@@ -189,9 +226,24 @@ export function AuthProvider({ children }) {
       loginDev,
       signInSupabase,
       signUpSupabase,
+      verifyEmailOtpSupabase,
+      requestPasswordResetSupabase,
+      updatePasswordSupabase,
       logout,
     }),
-    [status, identity, profile, loadProfile, loginDev, signInSupabase, signUpSupabase, logout],
+    [
+      status,
+      identity,
+      profile,
+      loadProfile,
+      loginDev,
+      signInSupabase,
+      signUpSupabase,
+      verifyEmailOtpSupabase,
+      requestPasswordResetSupabase,
+      updatePasswordSupabase,
+      logout,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
