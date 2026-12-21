@@ -69,7 +69,10 @@ function SupabaseLogin() {
       if (creatingAccount) {
         const normalizedEmail = email.trim().toLowerCase()
         const result = await signUpSupabase(name.trim(), normalizedEmail, password)
-        if (result.status === 'existing_account') {
+        if (result.status === 'existing_confirmed_account') {
+          setCreatingAccount(false)
+          setMessage('This e-mail already has a verified account. Sign in with your password.')
+        } else if (result.status === 'existing_account') {
           setExistingAccount(true)
           setMessage('This e-mail may already be registered. Sign in if it is verified, or resend a verification code if it is not.')
         } else {
@@ -96,8 +99,9 @@ function SupabaseLogin() {
     setError('')
     setMessage('')
     try {
-      await resendSignupOtpSupabase(email.trim().toLowerCase())
-      setMessage('If this e-mail has an unverified signup, a new verification code is on its way.')
+      const normalizedEmail = email.trim().toLowerCase()
+      await resendSignupOtpSupabase(normalizedEmail)
+      navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not resend the verification code. Please try again.')
     } finally {

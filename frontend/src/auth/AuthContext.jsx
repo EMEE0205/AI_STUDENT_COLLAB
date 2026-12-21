@@ -210,7 +210,7 @@ export function AuthProvider({ children }) {
         throw new Error('Supabase did not return a signup user. Please try again.')
       }
       if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        return { status: 'existing_account' }
+        return { status: 'existing_confirmed_account' }
       }
       return { status: 'verification_required' }
     },

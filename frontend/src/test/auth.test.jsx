@@ -109,7 +109,7 @@ describe('Supabase authentication flows', () => {
     expect(supabaseMock.auth.resend).not.toHaveBeenCalled()
   })
 
-  it('offers resend for an existing account whose email is not confirmed', async () => {
+  it('offers resend for an unconfirmed login and opens OTP entry only after resend succeeds', async () => {
     supabaseMock.auth.signInWithPassword.mockResolvedValue({
       data: { session: null, user: null },
       error: { code: 'email_not_confirmed', message: 'Email not confirmed' },
@@ -126,7 +126,8 @@ describe('Supabase authentication flows', () => {
       type: 'signup',
       email: 'student@example.com',
     })
-    expect(await screen.findByRole('status')).toHaveTextContent(/new verification code is on its way/i)
+    expect(await screen.findByRole('heading', { name: 'Verify your e-mail' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Verification code')).toBeInTheDocument()
   })
 
   it('creates an account with a name, verifies a 6-digit OTP, and navigates to Home', async () => {
@@ -154,13 +155,32 @@ describe('Supabase authentication flows', () => {
     })
   })
 
-  it('does not route an obfuscated existing-account signup to OTP and offers resend', async () => {
+  it('routes an obfuscated confirmed-account signup to password sign-in', async () => {
     supabaseMock.auth.signUp.mockResolvedValue({
       data: {
         session: null,
         user: { id: 'student-1', email: 'student@example.com', identities: [] },
       },
       error: null,
+    })
+    renderAuth('/login')
+    await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
+    await userEvent.type(screen.getByLabelText('Full name'), 'Student Name')
+    await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/already has a verified account/i)
+    expect(screen.queryByRole('heading', { name: 'Verify your e-mail' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Resend verification code' })).not.toBeInTheDocument()
+    expect(supabaseMock.auth.resend).not.toHaveBeenCalled()
+  })
+
+  it('opens OTP entry for an ambiguous duplicate only after Supabase accepts resend', async () => {
+    supabaseMock.auth.signUp.mockResolvedValue({
+      data: { session: null, user: null },
+      error: { code: 'user_already_exists', message: 'User already registered' },
     })
     renderAuth('/login')
     await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
@@ -178,14 +198,19 @@ describe('Supabase authentication flows', () => {
       type: 'signup',
       email: 'student@example.com',
     })
-    expect(await screen.findByRole('status')).toHaveTextContent(/new verification code is on its way/i)
-    expect(screen.getByRole('button', { name: 'Resend verification code' })).toBeEnabled()
+    expect(await screen.findByRole('heading', { name: 'Verify your e-mail' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Verification code')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Verify e-mail' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resend verification code' })).toBeInTheDocument()
   })
 
-  it('handles Supabase explicit already-registered errors without opening OTP verification', async () => {
+  it('does not open OTP entry when Supabase rejects resend and clears loading', async () => {
     supabaseMock.auth.signUp.mockResolvedValue({
       data: { session: null, user: null },
       error: { code: 'user_already_exists', message: 'User already registered' },
+    })
+    supabaseMock.auth.resend.mockResolvedValue({
+      error: { message: 'Email rate limit exceeded' },
     })
     renderAuth('/login')
     await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
@@ -193,10 +218,11 @@ describe('Supabase authentication flows', () => {
     await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
     await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
     await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Resend verification code' }))
 
-    expect(await screen.findByRole('status')).toHaveTextContent(/may already be registered/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email rate limit exceeded')
     expect(screen.queryByRole('heading', { name: 'Verify your e-mail' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Resend verification code' })).toBeEnabled()
   })
 
   it('shows Supabase resend errors and clears the resend loading state', async () => {
