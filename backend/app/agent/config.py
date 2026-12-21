@@ -22,7 +22,7 @@ class AgentSettings(BaseSettings):
 
     # --- safety
     agent_rate_limit_per_min: int = 20
-    agent_max_message_chars: int = 1000
+    agent_max_message_chars: int = 4000
     agent_history_turns: int = 8
     agent_action_ttl_s: int = 300       # how long a Confirm/Cancel card stays valid
     agent_undo_ttl_s: int = 600         # how long Undo stays available

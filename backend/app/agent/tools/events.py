@@ -29,6 +29,7 @@ def get_event(ctx, conn, a):
         by_role.setdefault(s["role"], []).append(s["name"])
     return {"event": {k: event[k] for k in ("id", "name", "theme", "themes", "start_date", "end_date",
                                             "registration_deadline", "team_size_min", "team_size_max")},
+            "location": None,
             "required_skills_by_role": by_role, "_summary": f"Event: {event['name']}"}
 
 
@@ -48,7 +49,8 @@ SPECS = [
     ToolSpec("list_events", "Events with dates, registration deadlines, themes and team sizes. Set upcoming_only "
              "to true when the student asks for upcoming/future events; it excludes events that have already started.",
              schema({"upcoming_only": {"type": "boolean"}}), list_events, label="Looking up events", cacheable=True),
-    ToolSpec("get_event", "One event (by id or part of its name) with the skills it requires for each role. "
+    ToolSpec("get_event", "One event (by id or part of its name) with its stored dates, theme, team sizes and "
+                          "required skills for each role. The event database has no location field, so location is unavailable. "
                           "Without arguments it uses the event the student is looking at.",
              schema(EVENT_PROPS), get_event, label="Reading the event"),
     ToolSpec("get_catalog", "The fixed list of roles and skills (with ids) and the meaning of skill levels.",

@@ -11,8 +11,27 @@ if (import.meta.env.PROD && configuredAuthMode !== 'supabase') {
 export const AUTH_MODE =
   configuredAuthMode === 'supabase' ? 'supabase' : 'dev'
 const DEV_KEY = 'aceteamup.devUser'
+const PASSWORD_RECOVERY_KEY = 'aceteamup.passwordRecovery'
 
 const AuthContext = createContext(null)
+
+function readPasswordRecoverySession() {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(PASSWORD_RECOVERY_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function savePasswordRecoverySession(active) {
+  try {
+    if (typeof window === 'undefined') return
+    if (active) window.sessionStorage.setItem(PASSWORD_RECOVERY_KEY, '1')
+    else window.sessionStorage.removeItem(PASSWORD_RECOVERY_KEY)
+  } catch {
+    /* session storage unavailable: recovery state remains in memory */
+  }
+}
 
 function readDevUser() {
   try {
@@ -41,6 +60,9 @@ export function AuthProvider({ children }) {
   const [status, setStatus] = useState('loading')
   const [identity, setIdentity] = useState(null) // { id, email }
   const [profile, setProfile] = useState(null) // null until the profile exists
+  const [recoverySession, setRecoverySession] = useState(
+    () => AUTH_MODE === 'supabase' && readPasswordRecoverySession(),
+  )
   const identityRef = useRef(null)
   const sessionRef = useRef(null) // supabase session
 
@@ -68,6 +90,10 @@ export function AuthProvider({ children }) {
       } catch (error) {
         signOutError = error
       }
+    }
+    if (!signOutError) {
+      savePasswordRecoverySession(false)
+      setRecoverySession(false)
     }
     saveDevUser(null)
     identityRef.current = null
@@ -124,17 +150,23 @@ export function AuthProvider({ children }) {
       }
       try {
         const { supabase } = await import('./supabaseClient')
-        const { data } = await supabase.auth.getSession()
-        if (cancelled) return
-        if (data.session) {
-          sessionRef.current = data.session
-          await startSession({ id: data.session.user.id, email: data.session.user.email })
-        } else {
-          setStatus('anonymous')
-        }
-        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+        let isRecoverySession = readPasswordRecoverySession()
+        const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
           sessionRef.current = session
+          if (event === 'PASSWORD_RECOVERY') {
+            isRecoverySession = true
+            savePasswordRecoverySession(true)
+            setRecoverySession(true)
+            identityRef.current = null
+            setIdentity(null)
+            setProfile(null)
+            setStatus('anonymous')
+            return
+          }
           if (!session) {
+            isRecoverySession = false
+            savePasswordRecoverySession(false)
+            setRecoverySession(false)
             identityRef.current = null
             setIdentity(null)
             setProfile(null)
@@ -142,6 +174,27 @@ export function AuthProvider({ children }) {
           }
         })
         unsubscribe = () => sub.subscription.unsubscribe()
+        const { data } = await supabase.auth.getSession()
+        if (cancelled) return
+        if (data.session) {
+          sessionRef.current = data.session
+          if (isRecoverySession || readPasswordRecoverySession()) {
+            savePasswordRecoverySession(true)
+            setRecoverySession(true)
+            identityRef.current = null
+            setIdentity(null)
+            setProfile(null)
+            setStatus('anonymous')
+          } else {
+            savePasswordRecoverySession(false)
+            setRecoverySession(false)
+            await startSession({ id: data.session.user.id, email: data.session.user.email })
+          }
+        } else {
+          savePasswordRecoverySession(false)
+          setRecoverySession(false)
+          setStatus('anonymous')
+        }
       } catch {
         setStatus('anonymous')
       }
@@ -174,6 +227,8 @@ export function AuthProvider({ children }) {
         authError.code = error.code
         throw authError
       }
+      savePasswordRecoverySession(false)
+      setRecoverySession(false)
       sessionRef.current = data.session
       await startSession({ id: data.user.id, email: data.user.email })
     },
@@ -258,7 +313,11 @@ export function AuthProvider({ children }) {
     async (password) => {
       const { supabase } = await import('./supabaseClient')
       const { error } = await supabase.auth.updateUser({ password })
-      if (error) throw new Error(error.message)
+      if (error) {
+        const authError = new Error(error.message)
+        authError.code = error.code
+        throw authError
+      }
     },
     [],
   )
@@ -269,6 +328,7 @@ export function AuthProvider({ children }) {
       status,
       identity,
       profile,
+      recoverySession,
       setProfile,
       refreshProfile: loadProfile,
       loginDev,
@@ -284,6 +344,7 @@ export function AuthProvider({ children }) {
       status,
       identity,
       profile,
+      recoverySession,
       loadProfile,
       loginDev,
       signInSupabase,

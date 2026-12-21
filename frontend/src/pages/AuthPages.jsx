@@ -1,10 +1,23 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { Button, Field } from '../components/ui'
+import { Button, Field, Spinner } from '../components/ui'
 import { useDocumentTitle } from '../hooks'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const RECOVERY_LINK_ERROR_CODES = [
+  'bad_jwt',
+  'flow_state_expired',
+  'flow_state_not_found',
+  'otp_expired',
+  'session_expired',
+  'session_not_found',
+]
+
+function isExpiredRecoveryError(error) {
+  return RECOVERY_LINK_ERROR_CODES.includes(error?.code) ||
+    /\b(expired|invalid)\b.*\b(token|link|session)\b|\b(token|link|session)\b.*\b(expired|invalid)\b/i.test(error?.message || '')
+}
 
 function AuthPage({ title, children }) {
   return (
@@ -154,11 +167,13 @@ export function ForgotPassword() {
 
 export function ResetPassword() {
   useDocumentTitle('Reset password')
-  const { updatePasswordSupabase, mode } = useAuth()
+  const { updatePasswordSupabase, logout, recoverySession, status, mode } = useAuth()
+  const navigate = useNavigate()
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [success, setSuccess] = useState(false)
+  const [linkExpired, setLinkExpired] = useState(false)
+  const [cleanupWarning, setCleanupWarning] = useState('')
   const [error, setError] = useState('')
 
   async function submit(event) {
@@ -171,9 +186,30 @@ export function ResetPassword() {
     setBusy(true)
     try {
       await updatePasswordSupabase(password)
-      setSuccess(true)
+      let logoutError = ''
+      try {
+        await logout()
+      } catch (err) {
+        logoutError = err instanceof Error ? err.message : 'The recovery session could not be cleared.'
+      }
+      navigate('/login', {
+        replace: true,
+        state: {
+          passwordResetSuccess: true,
+          ...(logoutError ? { passwordResetCleanupError: logoutError } : {}),
+        },
+      })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not reset your password. Please try again.')
+      if (isExpiredRecoveryError(err)) {
+        setLinkExpired(true)
+        try {
+          await logout()
+        } catch (logoutError) {
+          setCleanupWarning(logoutError instanceof Error ? logoutError.message : 'The recovery session could not be cleared.')
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not reset your password. Please try again.')
+      }
     } finally {
       setBusy(false)
     }
@@ -186,10 +222,14 @@ export function ResetPassword() {
           <p>Password recovery is available when Supabase authentication is enabled.</p>
           <Link to="/login" className="btn-secondary inline-flex">Back to login</Link>
         </div>
-      ) : success ? (
+      ) : status === 'loading' ? (
+        <Spinner />
+      ) : linkExpired || !recoverySession ? (
         <div className="card p-5 space-y-4">
-          <p role="status">Your password has been updated.</p>
-          <Link to="/login" className="btn-primary inline-flex">Continue to login</Link>
+          <p role="alert">This password-reset link is invalid or expired. Request another reset email to continue.</p>
+          {cleanupWarning && <p role="alert">{cleanupWarning}</p>}
+          <Link to="/forgot-password" className="btn-primary inline-flex">Request another reset email</Link>
+          <p className="text-sm"><Link to="/login" className="text-brand-700 underline">Back to login</Link></p>
         </div>
       ) : (
         <form onSubmit={submit} className="card p-5 space-y-4">

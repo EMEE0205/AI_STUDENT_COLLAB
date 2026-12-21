@@ -5,7 +5,9 @@ from app.agent.errors import ToolError
 from app.agent.loop_controller import run_loop
 from app.agent.models import ToolContext, ToolSpec
 from app.agent.config import AgentSettings
+from app.agent.orchestrator import AgentRuntime
 from app.agent.response_formatter import allowed_numbers, parse_sections, untraceable_numbers
+from app.agent.router import ChatIn, HistoryItem
 from app.agent.security.confirm import PendingStore
 from app.agent.security.ratelimit import RateLimiter
 from app.agent.security.sanitize import Flags, clean_model_text, redact_contacts_in_text, sanitize_tree
@@ -14,6 +16,7 @@ from app.agent.models import ToolResult
 from app.agent.voice.summary import spoken_summary
 from app.agent.errors import ActionError
 from tests.agent.fakes import FakeLLM
+from app.agent import fallback
 from app.agent.fallback import direct_answer
 
 
@@ -115,6 +118,24 @@ def test_validate_args():
         validate_args(SCHEMA, {"n": 1, "xs": [1, 2, 3]})
 
 
+def test_chat_models_accept_long_messages_without_truncating():
+    message = "q" * 4000
+    assert ChatIn(message=message).message == message
+    assert HistoryItem(role="user", text=message).text == message
+    with pytest.raises(ValueError):
+        ChatIn(message=message + "q")
+
+
+def test_agent_history_keeps_long_user_questions_intact():
+    message = "q" * 3000
+    runtime = AgentRuntime(_registry([]), AgentSettings(), lambda: None)
+    history = runtime.clean_history([
+        {"role": "user", "text": message},
+        {"role": "assistant", "text": "Understood."},
+    ])
+    assert history[0] == {"role": "user", "text": message}
+
+
 # ---------------------------------------------------------------- the loop with a fake pool
 class _Conn:
     def execute(self, *a, **k):
@@ -140,6 +161,99 @@ def _registry(log):
     reg.register(ToolSpec("ping", "p", {"type": "object", "properties": {"v": {"type": "integer"}}},
                           lambda c, conn, a: (log.append(a), {"pong": a.get("v", 0)})[1], label="Pinging"))
     return reg
+
+
+def _fallback_event_registry(calls):
+    reg = ToolRegistry()
+
+    def list_events(ctx, conn, args):
+        calls.append(("list_events", args))
+        return {"events": [{"id": 7, "name": "Smart Campus", "start_date": "2027-01-10",
+                            "end_date": "2027-01-12", "registration_deadline": "2027-01-05"}]}
+
+    def get_event(ctx, conn, args):
+        calls.append(("get_event", args))
+        return {"event": {"id": 7, "name": "Smart Campus", "theme": "Accessibility",
+                          "start_date": "2027-01-10", "end_date": "2027-01-12",
+                          "registration_deadline": "2027-01-05", "team_size_min": 2, "team_size_max": 5},
+                "location": None, "required_skills_by_role": {"Backend": ["Python"]}}
+
+    def find_teammates(ctx, conn, args):
+        calls.append(("find_teammates", args))
+        return {"event": {"name": "Smart Campus"}, "ranked_results": [{
+            "rank": 1, "name": "Actual Student", "assigned_role": "Backend", "match_score": 88.4,
+            "breakdown": {"skill": {"label": "Skill", "score": 0.884, "weight": 1}},
+            "calculation_check": {"formula": "0.884 x 1 x 100", "recomputed_total": 88.4},
+            "reasons": [], "cautions": [],
+        }]}
+
+    reg.register(ToolSpec("list_events", "List events.", {"type": "object", "properties": {
+        "upcoming_only": {"type": "boolean"}}}, list_events))
+    reg.register(ToolSpec("get_event", "Get one event.", {"type": "object", "properties": {
+        "event_id": {"type": "integer"}}, "required": ["event_id"]}, get_event))
+    reg.register(ToolSpec("find_teammates", "Find teammates.", {"type": "object", "properties": {
+        "event_id": {"type": "integer"}, "role_names": {"type": "array", "items": {"type": "string"}}}}, find_teammates))
+    return reg
+
+
+def test_basic_mode_answers_combined_event_and_teammate_requests_from_tools():
+    calls = []
+    results, result, reasoning = fallback.run(
+        "Explain Smart Campus and find me a backend teammate.",
+        _ctx(),
+        _fallback_event_registry(calls),
+    )
+    assert [name for name, _ in calls] == ["list_events", "get_event", "find_teammates"]
+    assert calls[-1][1]["event_id"] == 7
+    assert "Smart Campus" in result and "Actual Student" in result
+    assert "Location is unavailable" in result
+    assert results[-1].data["ranked_results"][0]["match_score"] == 88.4
+    assert "invent" not in reasoning.lower()
+
+
+def test_ai_loop_runs_event_and_teammate_tools_for_combined_request():
+    calls = []
+    registry = _fallback_event_registry(calls)
+    llm = FakeLLM([
+        {"calls": [("get_event", {"event_id": 7}),
+                   ("find_teammates", {"event_id": 7, "role_names": ["Backend"]})]},
+        {"text": "RESULT: Smart Campus details and the live Backend teammate result are ready."},
+    ])
+    runtime = AgentRuntime(registry, AgentSettings(), lambda: llm)
+    events = list(runtime.stream(
+        me={"id": "student-1", "name": "Student"},
+        pool=_Pool(),
+        app_settings=None,
+        message="Explain Smart Campus and find me a backend teammate.",
+        history=[],
+        page={},
+        voice=False,
+    ))
+    reply = events[-1]["reply"]
+
+    assert [name for name, _ in calls] == ["get_event", "find_teammates"]
+    assert calls[-1][1]["event_id"] == 7
+    assert {tool["name"] for tool in reply["tools"]} == {"get_event", "find_teammates"}
+    assert "Smart Campus" in reply["result"] and "Backend teammate" in reply["result"]
+
+
+def test_basic_mode_does_not_invent_unknown_event_details_or_search_matches():
+    calls = []
+    _, result, _ = fallback.run(
+        "Where is Atlantis Innovation Summit?",
+        _ctx(),
+        _fallback_event_registry(calls),
+    )
+    assert "could not find that event" in result.lower()
+    assert "Atlantis Innovation Summit" not in result
+    assert "Location is unavailable" not in result
+    assert [name for name, _ in calls] == ["list_events"]
+
+
+def test_basic_mode_keeps_unrelated_questions_within_ace_teamup():
+    calls = fallback.plan("What is the weather in Paris?", _ctx())
+    assert [call.name for call in calls] == ["app_help"]
+    assert "What is the weather in Paris?" in calls[0].args["topic"]
 
 
 def _drive(gen):

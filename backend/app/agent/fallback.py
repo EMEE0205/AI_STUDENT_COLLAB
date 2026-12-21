@@ -160,13 +160,88 @@ def direct_answer(message: str) -> Optional[tuple[str, str]]:
     return None
 
 
+def _event_lookup_requested(message: str) -> bool:
+    low = message.lower()
+    asks_about_event = re.search(
+        r"\b(show|list|what|which|upcoming|next|explain|describe|details|when|where|tell me about|"
+        r"what is|what's)\b.{0,100}\b(events?|hackathons?|competitions?|deadlines?)\b",
+        low,
+    )
+    teammate_for_event = re.search(
+        r"\b(find|recommend|suggest|search|match)\b.*\b(teammate|team ?mate|member|partner)\b.*\b(for|at)\b",
+        low,
+    )
+    return bool(asks_about_event or _named_event_reference(message) or teammate_for_event)
+
+
+def _named_event_reference(message: str) -> bool:
+    low = message.lower()
+    names_an_event = re.search(
+        r"\b(explain|describe|tell me about|details (?:for|about)|what is|what's|where is|when is)\s+(.+)",
+        low,
+    )
+    if not names_an_event:
+        return False
+    subject = re.split(r"\s+and\s+(?:find|search|recommend|suggest)\b", names_an_event.group(1), maxsplit=1)[0]
+    generic = {
+        "a", "an", "the", "my", "me", "our", "your", "is", "are", "was", "were", "upcoming", "future", "next",
+        "event", "events", "hackathon", "hackathons", "competition", "competitions", "deadline", "deadlines",
+        "venue", "location", "match", "matching", "score", "profile", "team", "teams", "skill", "skills",
+        "privacy", "assistant", "voice", "dashboard", "app", "feature", "features", "how", "what", "can", "do",
+        "this", "that", "these", "those", "it", "please", "role", "roles", "backend", "frontend", "ui", "ux", "ml", "ai",
+        "teammate", "teammates", "member", "members", "partner", "partners",
+    }
+    return any(word not in generic for word in re.findall(r"[a-z0-9]+", subject))
+
+
+def _mentioned_events(message: str, data: dict) -> list[dict]:
+    words = " ".join(re.findall(r"[a-z0-9]+", message.lower()))
+    names = []
+    for event in data.get("events", []):
+        name = event.get("name", "")
+        normalized = " ".join(re.findall(r"[a-z0-9]+", name.lower()))
+        if normalized and f" {normalized} " in f" {words} ":
+            names.append(event)
+    return sorted({event["id"]: event for event in names}.values(),
+                  key=lambda event: -len(event.get("name", "")))
+
+
 def run(message: str, ctx: ToolContext, registry: ToolRegistry) -> tuple[list[ToolResult], str, str]:
     """-> (tool results, result text, reasoning text)."""
-    low = message.lower()
     direct = direct_answer(message)
     if direct:
         return [], direct[0], direct[1]
     calls = plan(message, ctx)
+    if _event_lookup_requested(message):
+        upcoming = bool(re.search(r"\b(upcoming|future|coming up|next)\b", message.lower()))
+        events_result = registry.execute_many([ToolCall("list_events", {"upcoming_only": upcoming})], ctx)[0]
+        if not events_result.ok:
+            return [events_result], f"I could not retrieve event information: {events_result.error}", ""
+        named_events = _mentioned_events(message, events_result.data)
+        if named_events:
+            details = [ToolCall("get_event", {"event_id": event["id"]}) for event in named_events]
+            teammate_call = next((call for call in calls if call.name == "find_teammates"), None)
+            if teammate_call and len(named_events) == 1:
+                teammate_call.args = {**teammate_call.args, "event_id": named_events[0]["id"]}
+                details.append(teammate_call)
+            results = [events_result, *registry.execute_many(details, ctx)]
+            result, reasoning = render(results, message)
+            if teammate_call and len(named_events) > 1:
+                reasoning = (reasoning + " " if reasoning else "") + \
+                    "I found more than one named event, so I did not choose one for teammate matching."
+            return results, result, reasoning
+        teammate_call = next((call for call in calls if call.name == "find_teammates"), None)
+        if _named_event_reference(message):
+            events_text, _ = render([events_result], message)
+            result = f"I could not find that event in the current event catalog. {events_text}"
+            reasoning = "I did not search for teammates because the named event was not found."
+            return [events_result], result, reasoning
+        if re.search(r"\b(events?|hackathons?|competitions?|deadlines?)\b", message.lower()):
+            result, reasoning = render([events_result], message)
+            if teammate_call:
+                reasoning = (reasoning + " " if reasoning else "") + \
+                    "I could not identify the requested event, so I did not run a teammate search."
+            return [events_result], result, reasoning
     if not calls:
         return [], ("I did not understand that in basic mode. " + CAPABILITIES), \
                "Basic mode understands a fixed set of questions by keywords."
@@ -182,11 +257,19 @@ def render(results: list[ToolResult], message: str = "") -> tuple[str, str]:
     if not good:
         err = bad[0].error if bad else "Nothing to show."
         return f"I could not do that: {err}", ""
-    r = good[0]
-    fn = RENDERERS.get(r.name)
-    if fn:
-        return fn(r.data, r)
-    return f"Here is what I found ({r.summary or r.name}).", ""
+    rendered = []
+    for result in good:
+        fn = RENDERERS.get(result.name)
+        if fn:
+            rendered.append(fn(result.data, result))
+        else:
+            rendered.append((f"Here is what I found ({result.summary or result.name}).", ""))
+    answers = "\n\n".join(answer for answer, _ in rendered if answer)
+    explanations = "\n\n".join(explanation for _, explanation in rendered if explanation)
+    if bad:
+        errors = " ".join(f"{r.name}: {r.error}" for r in bad)
+        explanations = (explanations + "\n\n" if explanations else "") + f"Some information could not be retrieved: {errors}"
+    return answers, explanations
 
 
 def _find(d, r):
@@ -253,8 +336,36 @@ def _notifs(d, r):
 
 
 def _events(d, r):
-    return ("Events: " + "; ".join(f"{e['name']} ({e['start_date']} to {e['end_date']}, register by "
-                                   f"{e['registration_deadline']})" for e in d["events"]) + ".", "")
+    if not d["events"]:
+        return "No events are listed in the current event catalog.", ""
+    items = []
+    for event in d["events"]:
+        dates = " to ".join(str(value) for value in (event.get("start_date"), event.get("end_date")) if value)
+        deadline = event.get("registration_deadline")
+        details = [part for part in (dates, f"registration deadline {deadline}" if deadline else "") if part]
+        items.append(f"{event['name']}" + (f" ({'; '.join(details)})" if details else ""))
+    return "Events in the current catalog: " + "; ".join(items) + ".", ""
+
+
+def _event(d, r):
+    event = d["event"]
+    details = []
+    if event.get("theme"):
+        details.append(f"Theme: {event['theme']}.")
+    if event.get("start_date") or event.get("end_date"):
+        dates = " to ".join(str(value) for value in (event.get("start_date"), event.get("end_date")) if value)
+        details.append(f"Dates: {dates}.")
+    if event.get("registration_deadline"):
+        details.append(f"Registration deadline: {event['registration_deadline']}.")
+    if event.get("team_size_min") is not None and event.get("team_size_max") is not None:
+        details.append(f"Team size: {event['team_size_min']} to {event['team_size_max']}.")
+    if d.get("required_skills_by_role"):
+        skills = "; ".join(f"{role}: {', '.join(names)}" for role, names in d["required_skills_by_role"].items())
+        details.append(f"Required skills: {skills}.")
+    else:
+        details.append("Required skills are not listed for this event.")
+    details.append("Location is unavailable in the event data.")
+    return f"{event['name']}: " + " ".join(details), ""
 
 
 def _profile(d, r):
@@ -282,6 +393,6 @@ def _open(d, r):
 
 RENDERERS = {"find_teammates": _find, "skill_percentage": _skill_pct, "suggest_roles": _roles, "team_gaps": _gaps,
              "my_teams": _teams, "get_workspace": _workspace, "list_invitations": _invites,
-             "list_notifications": _notifs, "list_events": _events, "get_my_profile": _profile,
+             "list_notifications": _notifs, "list_events": _events, "get_event": _event, "get_my_profile": _profile,
              "search_students": _students,
              "app_help": _help, "open_page": _open}

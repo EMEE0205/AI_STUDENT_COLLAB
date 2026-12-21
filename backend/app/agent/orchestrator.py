@@ -40,7 +40,7 @@ class AgentRuntime:
         out: list[dict] = []
         for h in history[-self.settings.agent_history_turns * 2:]:
             role = "model" if h.get("role") == "assistant" else ("user" if h.get("role") == "user" else None)
-            text = clean_text(h.get("text", ""), 1500)
+            text = clean_text(h.get("text", ""), self.settings.agent_max_message_chars)
             if not role or not text:
                 continue
             if out and out[-1]["role"] == role:

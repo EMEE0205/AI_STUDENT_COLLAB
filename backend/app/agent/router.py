@@ -27,15 +27,16 @@ from app.agent.tools import build_registry
 from app.agent.voice.contract import VOICE_CAPABILITIES
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
+MAX_CHAT_MESSAGE_CHARS = 4000
 
 
 class HistoryItem(BaseModel):
     role: Literal["user", "assistant"]
-    text: str = Field(max_length=3000)
+    text: str = Field(max_length=MAX_CHAT_MESSAGE_CHARS)
 
 
 class ChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(min_length=1, max_length=MAX_CHAT_MESSAGE_CHARS)
     history: list[HistoryItem] = Field(default_factory=list, max_length=40)
     context: Optional[dict] = None
     voice: bool = False
@@ -63,6 +64,9 @@ def _prepare(request: Request, body: ChatIn, identity: Identity, rt: AgentRuntim
     me = _student(request, identity)
     if not rt.limiter.allow(str(me["id"])):
         raise HTTPException(429, "You are sending messages very fast. Wait a few seconds and try again.")
+    message_limit = min(MAX_CHAT_MESSAGE_CHARS, max(1, rt.settings.agent_max_message_chars))
+    if len(body.message) > message_limit:
+        raise HTTPException(422, f"Your question must be {message_limit} characters or fewer.")
     page = clean_page_context(body.context)
     return me, dict(me=me, pool=request.app.state.pool, app_settings=get_settings(), message=body.message,
                     history=[h.model_dump() for h in body.history], page=page, voice=body.voice)
@@ -77,7 +81,8 @@ def status(request: Request, identity: Identity = Depends(get_identity), rt: Age
         "enabled": s.agent_enabled, "mode": "ai" if ai else "rule_based",
         "model": s.gemini_model if ai else None,
         "limits": {"max_steps": s.steps, "messages_per_minute": s.agent_rate_limit_per_min,
-                   "message_chars": s.agent_max_message_chars, "confirm_minutes": s.agent_action_ttl_s // 60,
+                   "message_chars": min(MAX_CHAT_MESSAGE_CHARS, max(1, s.agent_max_message_chars)),
+                   "confirm_minutes": s.agent_action_ttl_s // 60,
                    "undo_minutes": s.agent_undo_ttl_s // 60},
         "tools": rt.registry.names, "voice": VOICE_CAPABILITIES,
     }

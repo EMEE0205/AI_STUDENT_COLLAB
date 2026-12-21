@@ -33,6 +33,9 @@ Typed chat supports Tamil, English and Tanglish. Browser voice input remains Eng
 | A spoken "yes" never confirms | structural: chat has no way to execute; voice uses the same chat endpoint. Tested (`test_write_is_only_prepared_never_executed_by_chat`) |
 | Skill % with reasoning | `skill_percentage` returns the engine's step-by-step calculation; the model only explains it |
 | Fast, relevant search | filters first (SQL, then the scoring engine), parallel tools (`tool_registry.execute_many`), streaming events, short cache for static data only |
+| Combined requests | AI and rule-based modes handle named event details and teammate matching as separate lookups; matching uses the event id returned by the live event catalog |
+| Event details | `get_event` reads stored event dates, themes, team sizes and required skills. The schema has no location field, so SKYE reports locations as unavailable |
+| Long questions | The API accepts up to 4,000 characters by default, reports its effective limit in `/status`, and rejects over-limit messages instead of truncating them |
 | Data not found: 4 parts | the matching engine's `not_found` is passed as `not_found_four_parts` (searched / why / alternatives / next step); basic mode renders it too |
 | Real time | every question runs live queries. Only roles, skills, events and help texts are cached (60 s) |
 | Accurate reasons | score breakdown comes from the tool; `calculation_check` recomputes the total; `response_formatter` checks every number in the answer against the tool results, asks the model to fix it once, then writes the answer from the data. We say "traceable to the calculation", never "100% accurate" |
@@ -49,8 +52,11 @@ Typed chat supports Tamil, English and Tanglish. Browser voice input remains Eng
 
 ## Voice
 * **Option A (built): a chain.** Browser speech-to-text, then the same agent, then a 2 to 3 sentence summary made by code
-  (`voice/summary.py`), then browser text-to-speech. **This is not native speech-to-speech.** English only. Push-to-talk,
-  mic off while speaking (echo), Stop button, privacy notice before first use, typed fallback always available.
+  (`voice/summary.py`), then browser text-to-speech. **This is not native speech-to-speech.** Recognition is continuous
+  across brief pauses and restarts; Done submits accumulated final transcript segments, while cancellation and panel
+  closure discard them. Installed browser voices are selectable, with a natural English voice preferred when available;
+  slower rate and slightly raised pitch are used for a softer delivery. Stop button, privacy notice before first use,
+  typed fallback always available.
   Browser speech recognition works in Chrome and Edge (audio goes to the browser company's service); Firefox has none,
   so typing is used there.
 * **Option B (not built): Gemini Live.** Whether it works with a free key is **not verified**. The documents I found
@@ -69,5 +75,5 @@ Typed chat supports Tamil, English and Tanglish. Browser voice input remains Eng
 * Browser voice quality and accents depend on the browser.
 
 ## Tests
-`pytest` (set `TEST_DATABASE_URL`): `tests/agent/` has 24 end-to-end tests (real database, scripted fake model), 14 unit tests and 10
-adapter tests. Frontend: `npm test` (`src/test/agent.test.jsx`, 13 tests).
+`pytest` (set `TEST_DATABASE_URL`): `tests/agent/` includes end-to-end tests (real database, scripted fake model),
+unit tests and adapter tests. Frontend: `npm test` (`src/test/agent.test.jsx`).

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { emailId } from '../auth/emailId'
 import { Button, Field, Spinner } from '../components/ui'
@@ -49,6 +49,7 @@ function DevLogin() {
 
 function SupabaseLogin() {
   const { signInSupabase, signUpSupabase, resendSignupOtpSupabase } = useAuth()
+  const location = useLocation()
   const navigate = useNavigate()
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [existingAccount, setExistingAccount] = useState(false)
@@ -111,6 +112,17 @@ function SupabaseLogin() {
 
   return (
     <form className="card p-5 space-y-4" onSubmit={submit}>
+      {location.state?.passwordResetSuccess && (
+        <p role="status" className="text-green-800 text-sm">
+          Your password has been reset successfully. Please sign in with your new password.
+        </p>
+      )}
+      {location.state?.passwordResetCleanupError && (
+        <p role="alert" className="text-red-700 text-sm">
+          The password was reset, but the recovery session could not be cleared: {location.state.passwordResetCleanupError}
+          Sign in with your new password to continue.
+        </p>
+      )}
       {creatingAccount && (
         <Field label="Full name">
           {(p) => <input {...p} className="input" type="text" required maxLength={100}
@@ -157,9 +169,9 @@ function SupabaseLogin() {
 
 export default function Login() {
   useDocumentTitle('Log in')
-  const { status, mode, profile } = useAuth()
+  const { status, mode, profile, recoverySession } = useAuth()
   if (status === 'loading') return <div className="max-w-md mx-auto p-6"><Spinner /></div>
-  if (status === 'ready') return <Navigate to={profile ? '/' : '/onboarding'} replace />
+  if (status === 'ready' && !recoverySession) return <Navigate to={profile ? '/' : '/onboarding'} replace />
 
   return (
     <div className="min-h-screen">

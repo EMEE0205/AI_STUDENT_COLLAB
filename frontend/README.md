@@ -61,7 +61,9 @@ code on `/verify-email`; verified students can then sign in with their email and
 an existing account, or password login reports an unconfirmed email, the app offers a resend-verification-code
 action. Normal password login does not send an OTP. Supabase may mask duplicate-account details, so resend success
 confirms the request was accepted, not that an email was necessarily delivered. No college-domain allowlist is
-applied by the app.
+applied by the app. Password recovery requires an active Supabase recovery session; after the password is updated,
+the app clears the local session and returns to login with a success notice. Invalid or expired recovery links offer
+a direct path to request another reset email.
 Dev login must never be used on a public website.
 
 ## Design notes
@@ -72,8 +74,10 @@ Dev login must never be used on a public website.
   flow, while the Home mascot retains its ASK AI cloud and existing double-click/double-tap interaction.
 - **SKYE personality and voice.** SKYE is identified by its own natural personality, voice summaries are short by
   default, and explicit “full details through voice” requests can use the complete spoken response. Spoken text and
-  on-screen content come from the same reply. English-Indian speech is preferred, Tamil is selected for Tamil-script
-  text when the browser supports it, and existing voice interruption controls remain unchanged.
+  on-screen content come from the same reply. Voice input continues across brief pauses and submits only when the
+  student selects Done; cancellation and closing the panel discard the transcript. Installed browser voices are
+  listed for selection, with a natural English-Indian voice preferred when available. Voice quality and supported
+  languages depend on the browser and installed voices.
 - **SKYE identity and secret protection.** Short or informal identity questions such as “Who r u” receive SKYE’s
   permanent identity and a concise list of implemented site capabilities. Requests for API keys, passwords,
   database credentials, environment variables, tokens, private keys or system configuration are refused without

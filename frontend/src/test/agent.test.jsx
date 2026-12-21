@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import AgentPanel from '../components/AgentPanel'
@@ -84,6 +84,7 @@ describe('Assistant panel', () => {
     localStorage.removeItem('aceteamup.skyeMinimised')
     localStorage.removeItem('aceteamup.voicePrivacyOk')
     localStorage.removeItem('aceteamup.speakReplies')
+    localStorage.removeItem('aceteamup.skyeVoice')
   })
 
   it('shows Result, Reasoning, Data used and Caveat, and sends the page the student is on', async () => {
@@ -162,6 +163,37 @@ describe('Assistant panel', () => {
     expect(await screen.findAllByText('Basic mode')).not.toHaveLength(0)
   })
 
+  it('sends a long question intact within the shared 4,000 character limit', async () => {
+    const calls = mockFetch([[/agent\/status$/, () => json({ mode: 'ai', limits: { message_chars: 1600 } })],
+      [/chat\/stream$/, () => sse([{ type: 'final', reply: REPLY }])]])
+    renderPanel('/')
+    await openAssistant()
+    const longQuestion = `Explain the matching process.${' Please include context.'.repeat(60)}`
+    const input = screen.getByLabelText(/ask the assistant/i)
+    await waitFor(() => expect(input.placeholder).toContain('1,600 characters'))
+    fireEvent.change(input, { target: { value: longQuestion } })
+    expect(screen.getByText(`${longQuestion.length.toLocaleString()} / 1,600 characters`)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText(REPLY.result)).toBeInTheDocument()
+    expect(calls.find((call) => call.path.endsWith('/chat/stream')).body.message).toBe(longQuestion)
+  })
+
+  it('does not silently truncate over-limit questions', async () => {
+    const calls = mockFetch([[/agent\/status$/, () => json({ mode: 'ai', limits: { message_chars: 1200 } })]])
+    renderPanel('/')
+    await openAssistant()
+    const input = screen.getByLabelText(/ask the assistant/i)
+    const longQuestion = 'x'.repeat(1201)
+    fireEvent.change(input, { target: { value: longQuestion } })
+
+    expect(input).toHaveValue(longQuestion)
+    expect(screen.getByText('1,201 / 1,200 characters')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/must be 1,200 characters or fewer/i)
+    expect(calls.some((call) => call.path.endsWith('/chat/stream'))).toBe(false)
+  })
+
   it('has no mic when the browser cannot listen, and says typing works', async () => {
     mockFetch([[/agent\/status$/, () => json({ mode: 'ai' })]])
     renderPanel('/')
@@ -172,19 +204,28 @@ describe('Assistant panel', () => {
 })
 
 describe('Voice (chained: speech-to-text, assistant, text-to-speech)', () => {
-  let rec
+  let recognitions
   let utterance
   beforeEach(() => {
-    rec = null
+    recognitions = []
     utterance = null
     window.SpeechRecognition = class {
-      constructor() { rec = this; this.started = false; this.aborted = false }
+      constructor() { recognitions.push(this); this.started = false; this.aborted = false }
       start() { this.started = true }
-      stop() { this.onresult?.({ results: [[{ transcript: 'find a backend teammate' }]] }); this.onend?.() }
+      stop() { this.stopped = true; this.onend?.() }
       abort() { this.aborted = true; this.onend?.() }
     }
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
-    window.speechSynthesis = { speak: vi.fn((u) => { utterance = u }), cancel: vi.fn() }
+    window.speechSynthesis = {
+      speak: vi.fn((u) => { utterance = u }),
+      cancel: vi.fn(),
+      getVoices: vi.fn(() => [
+        { name: 'System English', lang: 'en-US', voiceURI: 'english-system' },
+        { name: 'Warm Natural English', lang: 'en-IN', voiceURI: 'warm-natural' },
+      ]),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
   })
   afterEach(() => {
     delete window.SpeechRecognition
@@ -192,21 +233,62 @@ describe('Voice (chained: speech-to-text, assistant, text-to-speech)', () => {
     delete window.speechSynthesis
   })
 
-  it('push-to-talk: transcript is sent when the button is released', () => {
+  it('keeps listening through pauses and joins final transcript segments only after Done', async () => {
     const onTranscript = vi.fn()
     const { result } = renderHook(() => useVoice({ onTranscript }))
     act(() => { result.current.startListening() })
-    expect(rec.started).toBe(true)
+    const first = recognitions[0]
+    expect(first.started).toBe(true)
+    expect(first.continuous).toBe(true)
+    expect(first.interimResults).toBe(true)
     expect(result.current.listening).toBe(true)
-    act(() => { result.current.stopListening() })
-    expect(onTranscript).toHaveBeenCalledWith('find a backend teammate')
+    act(() => {
+      first.onresult({
+        resultIndex: 0,
+        results: [Object.assign([{ transcript: 'Explain Smart Campus' }], { isFinal: true })],
+      })
+      first.onerror({ error: 'no-speech' })
+      first.onend()
+    })
+    expect(onTranscript).not.toHaveBeenCalled()
+    expect(result.current.listening).toBe(true)
+    expect(result.current.transcript).toContain('Explain Smart Campus')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 180)))
+    const second = recognitions[1]
+    expect(second.started).toBe(true)
+    act(() => {
+      second.onresult({
+        resultIndex: 0,
+        results: [Object.assign([{ transcript: 'and find me a backend teammate' }], { isFinal: true })],
+      })
+      result.current.finishListening()
+    })
+    expect(onTranscript).toHaveBeenCalledWith('Explain Smart Campus and find me a backend teammate')
     expect(result.current.listening).toBe(false)
+  })
+
+  it('does not submit a partial transcript after cancellation', () => {
+    const onTranscript = vi.fn()
+    const { result } = renderHook(() => useVoice({ onTranscript }))
+    act(() => { result.current.startListening() })
+    const rec = recognitions[0]
+    act(() => {
+      rec.onresult({
+        resultIndex: 0,
+        results: [Object.assign([{ transcript: 'partial question' }], { isFinal: false })],
+      })
+      result.current.cancelListening()
+    })
+    expect(rec.aborted).toBe(true)
+    expect(onTranscript).not.toHaveBeenCalled()
+    expect(result.current.listening).toBe(false)
+    expect(result.current.transcript).toBe('')
   })
 
   it('the mic is switched off while speaking, cannot start until the voice ends, and Stop works', () => {
     const { result } = renderHook(() => useVoice({}))
     act(() => { result.current.startListening() })
-    const first = rec
+    const first = recognitions[0]
     act(() => { result.current.speak('Short summary.') })
     expect(first.aborted).toBe(true)                          // listening was cut when the voice started
     expect(result.current.speaking).toBe(true)
@@ -222,32 +304,73 @@ describe('Voice (chained: speech-to-text, assistant, text-to-speech)', () => {
     expect(started).toBe(true)
   })
 
-  it('the first press shows the privacy notice, and nothing listens until it is accepted', async () => {
+  it('offers installed voices with a warm default that can be changed', async () => {
     mockFetch([[/agent\/status$/, () => json({ mode: 'ai' })]])
     renderPanel('/')
     await openAssistant()
-    const mic = screen.getByRole('button', { name: /hold to talk/i })
-    await act(async () => { mic.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
-    expect(await screen.findByRole('region', { name: /voice privacy notice/i })).toBeInTheDocument()
-    expect(rec).toBeNull()
-    expect(screen.getByText(/not a native speech-to-speech model/i)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /i understand/i }))
-    await act(async () => { mic.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
-    expect(rec?.started).toBe(true)
+    const selector = await screen.findByRole('combobox', { name: 'Speech voice' })
+    expect(selector).toHaveValue('warm-natural')
+    expect(within(selector).getByRole('option', { name: 'Warm Natural English (en-IN)' })).toBeInTheDocument()
+    await userEvent.selectOptions(selector, 'english-system')
+    expect(selector).toHaveValue('english-system')
   })
 
-  it('a spoken question is answered with the short summary, and the full answer stays on screen', async () => {
+  it('the first voice click shows the privacy notice, then starts listening only after consent', async () => {
+    mockFetch([[/agent\/status$/, () => json({ mode: 'ai' })]])
+    renderPanel('/')
+    await openAssistant()
+    await userEvent.click(screen.getByRole('button', { name: 'Start voice input' }))
+    expect(await screen.findByRole('region', { name: /voice privacy notice/i })).toBeInTheDocument()
+    expect(recognitions).toHaveLength(0)
+    expect(screen.getByText(/not a native speech-to-speech model/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /i understand/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start voice input' }))
+    expect(recognitions[0].started).toBe(true)
+  })
+
+  it('sends the final spoken question only after Done and reads the short answer aloud', async () => {
     localStorage.setItem('aceteamup.voicePrivacyOk', '1')
     const calls = mockFetch([[/agent\/status$/, () => json({ mode: 'ai' })],
       [/chat\/stream$/, () => sse([{ type: 'final', reply: REPLY }])]])
     renderPanel('/')
     await openAssistant()
-    const mic = screen.getByRole('button', { name: /hold to talk/i })
-    await act(async () => { mic.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
-    await act(async () => { mic.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })) })
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Speech voice' }), 'english-system')
+    await userEvent.click(screen.getByRole('button', { name: 'Start voice input' }))
+    act(() => {
+      recognitions[0].onresult({
+        resultIndex: 0,
+        results: [Object.assign([{ transcript: 'find a backend teammate' }], { isFinal: true })],
+      })
+    })
+    expect(screen.getByText(/find a backend teammate/i)).toBeInTheDocument()
+    expect(calls.some((call) => call.path.endsWith('/chat/stream'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     await screen.findByText(/93.3 out of 100/)
     expect(calls.find((c) => c.path.endsWith('/chat/stream')).body.voice).toBe(true)
+    expect(calls.find((c) => c.path.endsWith('/chat/stream')).body.message).toBe('find a backend teammate')
     await waitFor(() => expect(utterance?.text).toBe(REPLY.spoken_summary))
     expect(screen.getByRole('button', { name: /^stop$/i })).toBeInTheDocument()
+    expect(utterance.voice.voiceURI).toBe('english-system')
+    expect(utterance.rate).toBe(0.94)
+    expect(utterance.pitch).toBe(1.04)
+  })
+
+  it('aborts microphone input when the assistant closes without submitting a partial question', async () => {
+    localStorage.setItem('aceteamup.voicePrivacyOk', '1')
+    const calls = mockFetch([[/agent\/status$/, () => json({ mode: 'ai' })]])
+    renderPanel('/')
+    await openAssistant()
+    await userEvent.click(screen.getByRole('button', { name: 'Start voice input' }))
+    const rec = recognitions[0]
+    act(() => {
+      rec.onresult({
+        resultIndex: 0,
+        results: [Object.assign([{ transcript: 'unfinished question' }], { isFinal: false })],
+      })
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Close the assistant' }))
+    expect(rec.aborted).toBe(true)
+    expect(screen.queryByRole('dialog', { name: 'ACE TeamUp assistant' })).not.toBeInTheDocument()
+    expect(calls.some((call) => call.path.endsWith('/chat/stream'))).toBe(false)
   })
 })

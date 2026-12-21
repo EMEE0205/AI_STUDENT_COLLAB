@@ -8,6 +8,7 @@ import Skye, { useSleepy } from './Skye'
 const PRIVACY_KEY = 'aceteamup.voicePrivacyOk'
 const SPEAK_KEY = 'aceteamup.speakReplies'
 const HIDDEN_KEY = 'aceteamup.skyeMinimised'
+const MAX_AGENT_MESSAGE_CHARS = 4000
 const POP_PARTICLES = [
   [-112, -72, 7], [-86, -118, 6], [-38, -138, 9], [12, -126, 6],
   [62, -112, 8], [112, -74, 6], [132, -18, 7], [118, 44, 5],
@@ -161,6 +162,7 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState(null)
+  const [messageLimit, setMessageLimit] = useState(MAX_AGENT_MESSAGE_CHARS)
   const [speakReplies, setSpeakReplies] = useState(() => readFlag(SPEAK_KEY))
   const [privacyOk, setPrivacyOk] = useState(() => readFlag(PRIVACY_KEY))
   const [needPrivacy, setNeedPrivacy] = useState(false)
@@ -172,6 +174,7 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
   const lastTouchTap = useRef({ time: 0, x: 0, y: 0 })
   const sleepy = useSleepy()
   const abortRef = useRef(null)
+  const speakRef = useRef(null)
   const listRef = useRef(null)
   const inputRef = useRef(null)
   const nextId = useRef(1)
@@ -181,6 +184,10 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
   const send = useCallback(async (text, viaVoice = false) => {
     const message = text.trim()
     if (!message || busy) return
+    if (message.length > messageLimit) {
+      setVoiceNote(`Questions must be ${messageLimit.toLocaleString()} characters or fewer. Please shorten it before sending.`)
+      return
+    }
     const history = messagesRef.current
       .filter((m) => m.role === 'user' || m.reply)
       .map((m) => ({ role: m.role, text: m.role === 'user' ? m.text : m.reply.text }))
@@ -207,7 +214,7 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
       // Looking things up and opening pages happen at once. Changes wait for the Confirm button.
       reply.ui_actions?.filter((a) => a.type === 'navigate').slice(0, 1).forEach((a) => navigate(a.path))
       if (viaVoice || speakReplies) {
-        voice.speak(reply.voice_full_requested ? reply.spoken_full : reply.spoken_summary)
+        speakRef.current?.(reply.voice_full_requested ? reply.spoken_full : reply.spoken_summary)
       }
     } catch (err) {
       patch((m) => ({ id: m.id, role: 'assistant', error: err?.name === 'AbortError' ? 'Stopped.' : err.message }))
@@ -216,21 +223,41 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
       abortRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, location.pathname, navigate, speakReplies])
+  }, [busy, location.pathname, messageLimit, navigate, speakReplies])
 
   const voice = useVoice({
     onTranscript: (t) => send(t, true),
     onError: (m) => setVoiceNote(m),
   })
+  speakRef.current = voice.speak
+
+  const closeAssistant = useCallback(() => {
+    voice.cancelListening()
+    voice.stopSpeaking()
+    setOpen(false)
+  }, [setOpen, voice.cancelListening, voice.stopSpeaking])
 
   useEffect(() => {
     if (!open) return undefined
-    agent.status().then((s) => setMode(s.mode)).catch(() => setMode('unavailable'))
+    agent.status().then((s) => {
+      setMode(s.mode)
+      const reportedLimit = Number(s.limits?.message_chars)
+      if (Number.isFinite(reportedLimit) && reportedLimit > 0) {
+        setMessageLimit(Math.min(MAX_AGENT_MESSAGE_CHARS, reportedLimit))
+      }
+    }).catch(() => setMode('unavailable'))
     inputRef.current?.focus()
-    const onKey = (e) => e.key === 'Escape' && setOpen(false)
+    const onKey = (e) => e.key === 'Escape' && closeAssistant()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  }, [open, closeAssistant])
+
+  useEffect(() => {
+    if (!open) {
+      voice.cancelListening()
+      voice.stopSpeaking()
+    }
+  }, [open, voice.cancelListening, voice.stopSpeaking])
 
   useEffect(() => {
     listRef.current?.scrollTo?.({ top: listRef.current.scrollHeight })
@@ -261,30 +288,20 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
     writeFlag(HIDDEN_KEY, on)
   }
 
-  const micDown = () => {
-    if (busy || voice.speaking) return
+  const toggleListening = () => {
+    if (voice.listening) {
+      voice.cancelListening()
+      return
+    }
+    if (busy || voice.speaking || input.trim()) return
     if (!privacyOk) return setNeedPrivacy(true)
     setVoiceNote('')
     voice.startListening()
   }
-  const micUp = () => voice.stopListening(false)
-  const micKeys = {
-    onKeyDown: (e) => {
-      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-        e.preventDefault()
-        micDown()
-      }
-    },
-    onKeyUp: (e) => {
-      if (e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault()
-        micUp()
-      }
-    },
-  }
 
   const stopAll = () => {
     abortRef.current?.abort()
+    voice.cancelListening()
     voice.stopSpeaking()
   }
   const toggleSpeak = () => {
@@ -400,9 +417,25 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
               {speakReplies ? <Volume2 size={20} aria-hidden="true" /> : <VolumeX size={20} aria-hidden="true" />}
             </button>
           )}
-          <button className="skye-icon-button" onClick={() => setOpen(false)} aria-label="Close the assistant"><X size={20} aria-hidden="true" /></button>
+          <button className="skye-icon-button" onClick={closeAssistant} aria-label="Close the assistant"><X size={20} aria-hidden="true" /></button>
         </div>
       </header>
+      {voice.support.speak && voice.voices.length > 0 && (
+        <div className="px-4 pt-2 flex items-center gap-2 text-sm">
+          <label htmlFor="skye-speech-voice" className="text-ink-soft">Voice</label>
+          <select id="skye-speech-voice" aria-label="Speech voice"
+                  value={voice.selectedVoice ? (voice.selectedVoice.voiceURI || `${voice.selectedVoice.name}|${voice.selectedVoice.lang}`) : ''}
+                  onChange={(event) => voice.selectVoice(event.target.value)}
+                  className="input !min-h-[36px] !py-1 max-w-full">
+            {voice.voices.map((option) => (
+              <option key={option.voiceURI || `${option.name}|${option.lang}`}
+                      value={option.voiceURI || `${option.name}|${option.lang}`}>
+                {option.name} ({option.lang})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <div ref={listRef} className="skye-assistant-messages" aria-live="polite">
         {messages.length === 0 && (
@@ -447,9 +480,9 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
           <p className="font-medium flex items-center gap-1"><ShieldCheck size={16} aria-hidden="true" />Before you use your voice</p>
           <ul className="list-disc pl-5 mt-1 space-y-0.5">
             <li>Speech is turned into text by your browser. In Chrome and Edge the audio is sent to the browser company&apos;s speech service. ACE TeamUp does not store your voice.</li>
-            <li>The text goes to the same assistant as typed messages. English and supported Tamil/Tanglish speech recognition and synthesis are used.</li>
+            <li>The recognized text goes to the same assistant as typed messages. Speech recognition uses English (India); spoken replies use your selected browser voice when available.</li>
             <li>This is speech-to-text, then the assistant, then text-to-speech. It is not a native speech-to-speech model.</li>
-            <li>The mic is on only while you hold the button, and off while the assistant speaks. You can always type.</li>
+            <li>The mic stays on while you speak, even through pauses. Select Done to submit, or select the mic to cancel. It is off while the assistant speaks.</li>
           </ul>
           <div className="mt-2 flex gap-2">
             <button className="btn-primary btn-sm" onClick={acceptPrivacy}>I understand</button>
@@ -458,7 +491,12 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
         </div>
       )}
       {voiceNote && <p role="alert" className="mx-4 mb-1 text-sm text-red-800">{voiceNote}</p>}
-      {voice.listening && <p role="status" className="mx-4 mb-1 text-sm text-brand-800">Listening… release the button when you finish.</p>}
+      {voice.listening && (
+        <div className="mx-4 mb-1 text-sm text-brand-800" role="status">
+          <p>Listening… pause as needed, then select Done to submit. Select the mic to cancel.</p>
+          {voice.transcript && <p className="mt-1 whitespace-pre-wrap text-ink-soft">{voice.transcript}</p>}
+        </div>
+      )}
       {voice.speaking && (
         <div className="mx-4 mb-1 flex items-center gap-2 text-sm text-brand-800" role="status">
           Speaking (the mic is off)…
@@ -469,24 +507,37 @@ export default function AgentPanel({ open: controlledOpen, onOpenChange } = {}) 
       <form className="skye-assistant-composer" onSubmit={(e) => { e.preventDefault(); send(input) }}>
         {voice.support.listen && (
           <button type="button" className={`skye-mic-button ${voice.listening ? 'is-listening' : ''}`}
-                  disabled={busy || voice.speaking}
-                  onPointerDown={(e) => { e.currentTarget.setPointerCapture?.(e.pointerId); micDown() }}
-                  onPointerUp={micUp} onPointerCancel={micUp} {...micKeys}
-                  aria-label="Hold to talk" aria-pressed={voice.listening} title="Hold to talk (English)">
+                  disabled={busy || voice.speaking || (!voice.listening && !!input.trim())}
+                  onClick={toggleListening}
+                  aria-label={voice.listening ? 'Cancel voice input' : 'Start voice input'}
+                  aria-pressed={voice.listening} title={voice.listening ? 'Cancel voice input' : 'Start voice input (English)'}>
             <Mic size={20} aria-hidden="true" />
+          </button>
+        )}
+        {voice.listening && (
+          <button type="button" className="btn-primary !px-3" onClick={voice.finishListening}>
+            <Check size={16} aria-hidden="true" />Done
           </button>
         )}
         <label className="flex-1">
           <span className="sr-only">Ask the assistant</span>
-          <input ref={inputRef} className="input !min-h-[52px] !py-3" value={input} maxLength={1000} onChange={(e) => setInput(e.target.value)}
-                 placeholder={voice.support.listen ? 'Type, or hold the mic and speak' : 'Type your question'} />
+          <input ref={inputRef} className="input !min-h-[52px] !py-3" value={input} disabled={voice.listening} onChange={(e) => {
+            setInput(e.target.value)
+            setVoiceNote('')
+          }}
+                 placeholder={voice.support.listen ? `Type or start voice input (max ${messageLimit.toLocaleString()} characters)` : `Type your question (max ${messageLimit.toLocaleString()} characters)`} />
         </label>
         {busy ? (
           <button type="button" className="btn-secondary !px-3" onClick={stopAll} aria-label="Stop"><Square size={18} aria-hidden="true" /></button>
         ) : (
-          <button type="submit" className="skye-send-button" disabled={!input.trim()} aria-label="Send"><Send size={18} aria-hidden="true" /></button>
+          <button type="submit" className="skye-send-button" disabled={!input.trim() || voice.listening} aria-label="Send"><Send size={18} aria-hidden="true" /></button>
         )}
       </form>
+      {input.length > 0 && (
+        <p className="px-4 pb-1 text-right text-xs text-ink-soft" aria-live="polite">
+          {input.length.toLocaleString()} / {messageLimit.toLocaleString()} characters
+        </p>
+      )}
       {!voice.support.listen && (
         <p className="px-4 pb-2 text-xs text-ink-soft">Voice input is not supported in this browser. Typing works everywhere.</p>
       )}

@@ -218,6 +218,52 @@ def test_rule_based_upcoming_events_exclude_past_events(agent_client):
     assert "2026-12-12" not in body["result"]
 
 
+def test_rule_based_combined_event_and_teammate_request_uses_live_data(agent_client):
+    event = agent_client.get("/api/events", headers=as_user(ARJUN)).json()[0]
+    body = chat(
+        agent_client,
+        ARJUN,
+        f"Explain {event['name']} and find me a backend teammate.",
+    ).json()
+
+    assert [tool["name"] for tool in body["tools"]] == ["list_events", "get_event", "find_teammates"]
+    assert all(tool["ok"] for tool in body["tools"])
+    assert event["name"] in body["result"]
+    assert "Location is unavailable in the event data." in body["result"]
+    assert PHONE_KIRAN not in json.dumps(body)
+
+
+def test_rule_based_missing_event_and_location_are_never_invented(agent_client):
+    missing = chat(agent_client, ARJUN, "Where is Atlantis Innovation Summit?").json()
+    assert "could not find that event" in missing["result"].lower()
+    assert "Atlantis Innovation Summit" not in json.dumps(missing["tools"])
+    assert "invent" not in missing["result"].lower()
+
+    listed_event = agent_client.get("/api/events", headers=as_user(ARJUN)).json()[0]
+    location = chat(agent_client, ARJUN, f"Where is {listed_event['name']}?").json()
+    assert "Location is unavailable in the event data." in location["result"]
+    assert "location" not in listed_event
+
+
+def test_chat_accepts_long_questions_without_truncating_them(agent_client):
+    seen = {}
+
+    def answer(messages):
+        seen["message"] = messages[-1]["text"]
+        return {"text": "RESULT: I can help with that question."}
+
+    use_llm(agent_client, FakeLLM([answer]))
+    message = "Explain this ACE TeamUp question. " + ("Please include the full context. " * 70)
+    assert 1000 < len(message) < 4000
+    response = chat(agent_client, ARJUN, message)
+    assert response.status_code == 200, response.text
+    assert seen["message"] == message
+    assert response.json()["result"]
+    follow_up = chat(agent_client, ARJUN, "Please summarize my previous question.",
+                     history=[{"role": "user", "text": message}])
+    assert follow_up.status_code == 200, follow_up.text
+
+
 # ---------------------------------------------------------------- write actions: prepare, confirm, undo
 def prepare_invite(client, who="Divya Menon"):
     use_llm(client, FakeLLM([
@@ -451,4 +497,6 @@ def test_rate_limit_and_bad_input(agent_client):
     codes = [chat(agent_client, ARJUN, "events").status_code for _ in range(rt_limit + 2)]
     assert codes[:rt_limit] == [200] * rt_limit and codes[-1] == 429
     assert agent_client.post("/api/agent/chat", json={"message": ""}, headers=as_user(MEERA)).status_code == 422
+    assert agent_client.post("/api/agent/chat", json={"message": "x" * 2500},
+                             headers=as_user(MEERA)).status_code == 200
     assert agent_client.post("/api/agent/chat", json={"message": "x" * 5000}, headers=as_user(MEERA)).status_code == 422

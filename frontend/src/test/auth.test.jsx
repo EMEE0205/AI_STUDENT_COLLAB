@@ -19,6 +19,7 @@ const { supabaseMock, studentsMock } = vi.hoisted(() => ({
   },
   studentsMock: { me: vi.fn() },
 }))
+let nextAuthEvent = null
 
 vi.mock('../auth/supabaseClient', () => ({ supabase: supabaseMock }))
 vi.mock('../api/endpoints', () => ({ students: studentsMock }))
@@ -39,9 +40,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.sessionStorage.clear()
+  nextAuthEvent = null
   supabaseMock.auth.getSession.mockResolvedValue({ data: { session: null } })
-  supabaseMock.auth.onAuthStateChange.mockReturnValue({
-    data: { subscription: { unsubscribe: vi.fn() } },
+  supabaseMock.auth.onAuthStateChange.mockImplementation((callback) => {
+    if (nextAuthEvent) callback(nextAuthEvent.event, nextAuthEvent.session)
+    return {
+      data: { subscription: { unsubscribe: vi.fn() } },
+    }
   })
   supabaseMock.auth.signUp.mockResolvedValue({
     data: { session: null, user: { id: 'student-1', email: 'student@example.com' } },
@@ -91,6 +97,19 @@ function renderAuth(initialEntry) {
       <AuthProvider><TestRoutes /></AuthProvider>
     </MemoryRouter>,
   )
+}
+
+function startRecoverySession({ restored = false } = {}) {
+  const session = {
+    access_token: 'recovery-token',
+    user: { id: 'student-1', email: 'student@example.com' },
+  }
+  supabaseMock.auth.getSession.mockResolvedValue({ data: { session } })
+  if (restored) {
+    window.sessionStorage.setItem('aceteamup.passwordRecovery', '1')
+  } else {
+    nextAuthEvent = { event: 'PASSWORD_RECOVERY', session }
+  }
 }
 
 describe('Supabase authentication flows', () => {
@@ -281,19 +300,91 @@ describe('Supabase authentication flows', () => {
     )
   })
 
+  it('restores a recovery session and permits password reset', async () => {
+    startRecoverySession({ restored: true })
+    renderAuth('/reset-password')
+
+    expect(await screen.findByLabelText('New password')).toBeInTheDocument()
+    expect(supabaseMock.auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('updates the password, clears the recovery session, redirects to login and allows sign-in', async () => {
+    startRecoverySession()
+    renderAuth('/reset-password')
+    await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Your password has been reset successfully. Please sign in with your new password.',
+    )
+    expect(supabaseMock.auth.updateUser).toHaveBeenCalledWith({ password: 'secure-pass' })
+    expect(supabaseMock.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+
+    await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+  })
+
   it('requires matching passwords before updating the Supabase password', async () => {
+    startRecoverySession()
     renderAuth('/reset-password')
     await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
     await userEvent.type(screen.getByLabelText('Confirm new password'), 'different-pass')
     await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Passwords do not match.')
     expect(supabaseMock.auth.updateUser).not.toHaveBeenCalled()
+  })
 
-    await userEvent.clear(screen.getByLabelText('Confirm new password'))
+  it('shows a clear expired-link message and offers another reset email', async () => {
+    startRecoverySession()
+    supabaseMock.auth.updateUser.mockResolvedValue({
+      error: { code: 'otp_expired', message: 'Token has expired or is invalid' },
+    })
+    renderAuth('/reset-password')
+    await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
     await userEvent.type(screen.getByLabelText('Confirm new password'), 'secure-pass')
     await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Your password has been updated.')
-    expect(supabaseMock.auth.updateUser).toHaveBeenCalledWith({ password: 'secure-pass' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or expired/i)
+    expect(screen.getByRole('link', { name: 'Request another reset email' })).toHaveAttribute('href', '/forgot-password')
+    expect(supabaseMock.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
+
+  it('offers another reset email when no recovery session is present', async () => {
+    renderAuth('/reset-password')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or expired/i)
+    expect(screen.getByRole('link', { name: 'Request another reset email' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
+  })
+
+  it('shows password update errors and restores the submit button', async () => {
+    startRecoverySession()
+    supabaseMock.auth.updateUser.mockResolvedValue({
+      error: { code: 'weak_password', message: 'Password should be stronger' },
+    })
+    renderAuth('/reset-password')
+    await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Password should be stronger')
+    expect(screen.getByRole('button', { name: 'Update password' })).toBeEnabled()
+    expect(supabaseMock.auth.signOut).not.toHaveBeenCalled()
+  })
+
+  it('does not redirect a stale recovery session away from login when cleanup fails', async () => {
+    startRecoverySession()
+    supabaseMock.auth.signOut.mockResolvedValue({ error: new Error('Local sign-out failed') })
+    renderAuth('/reset-password')
+    await userEvent.type(await screen.findByLabelText('New password'), 'secure-pass')
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Update password' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/password has been reset successfully/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Local sign-out failed/)
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
   })
 
   it('clears local auth state and returns to login even if Supabase reports a logout error', async () => {
