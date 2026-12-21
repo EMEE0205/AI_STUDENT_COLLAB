@@ -23,12 +23,13 @@ function AuthPage({ title, children }) {
 
 export function VerifyEmail() {
   useDocumentTitle('Verify your e-mail')
-  const { verifyEmailOtpSupabase, mode } = useAuth()
+  const { verifyEmailOtpSupabase, resendSignupOtpSupabase, mode } = useAuth()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
   async function submit(event) {
@@ -42,12 +43,31 @@ export function VerifyEmail() {
       return
     }
     setBusy(true)
+    setMessage('')
     setError('')
     try {
       await verifyEmailOtpSupabase(email.trim().toLowerCase(), token.trim())
       navigate('/', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not verify the code. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendCode() {
+    if (!EMAIL_PATTERN.test(email.trim())) {
+      setError('Enter a valid e-mail address.')
+      return
+    }
+    setBusy(true)
+    setMessage('')
+    setError('')
+    try {
+      await resendSignupOtpSupabase(email.trim().toLowerCase())
+      setMessage('If this e-mail has an unverified signup, a new verification code is on its way.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend the verification code. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -73,7 +93,11 @@ export function VerifyEmail() {
                            value={token} onChange={(event) => setToken(event.target.value.replace(/\D/g, ''))} />}
           </Field>
           {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
+          {message && <p role="status" className="text-green-800 text-sm">{message}</p>}
           <Button type="submit" loading={busy}>Verify e-mail</Button>
+          <Button type="button" variant="secondary" loading={busy} onClick={resendCode}>
+            Resend verification code
+          </Button>
           <p className="text-sm"><Link to="/login" className="text-brand-700 underline">Back to login</Link></p>
         </form>
       )}

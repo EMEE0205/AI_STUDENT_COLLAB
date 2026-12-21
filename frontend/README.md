@@ -57,8 +57,11 @@ never put a service key in a `VITE_` variable), and run the backend with `AUTH_M
 against a real Supabase project.** Enable email confirmations in Supabase, ensure email OTPs are six digits, and
 configure the signup email template to include its one-time verification code (`{{ .Token }}`). The app verifies that
 code on `/verify-email`; verified students can then sign in with their email and password. Add the deployed
-`/reset-password` URL to the Supabase
-project's allowed redirect URLs for password recovery. No college-domain allowlist is applied by the app.
+`/reset-password` URL to the Supabase project's allowed redirect URLs for password recovery. If signup identifies
+an existing account, or password login reports an unconfirmed email, the app offers a resend-verification-code
+action. Normal password login does not send an OTP. Supabase may mask duplicate-account details, so resend success
+confirms the request was accepted, not that an email was necessarily delivered. No college-domain allowlist is
+applied by the app.
 Dev login must never be used on a public website.
 
 ## Design notes

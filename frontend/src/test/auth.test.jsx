@@ -10,6 +10,7 @@ const { supabaseMock, studentsMock } = vi.hoisted(() => ({
       onAuthStateChange: vi.fn(),
       signInWithPassword: vi.fn(),
       signUp: vi.fn(),
+      resend: vi.fn(),
       verifyOtp: vi.fn(),
       resetPasswordForEmail: vi.fn(),
       updateUser: vi.fn(),
@@ -46,6 +47,7 @@ beforeEach(() => {
     data: { session: null, user: { id: 'student-1', email: 'student@example.com' } },
     error: null,
   })
+  supabaseMock.auth.resend.mockResolvedValue({ error: null })
   supabaseMock.auth.signInWithPassword.mockResolvedValue({
     data: {
       session: { access_token: 'signed-in-token', user: { id: 'student-1', email: 'student@example.com' } },
@@ -104,6 +106,27 @@ describe('Supabase authentication flows', () => {
       password: 'secure-pass',
     })
     expect(supabaseMock.auth.verifyOtp).not.toHaveBeenCalled()
+    expect(supabaseMock.auth.resend).not.toHaveBeenCalled()
+  })
+
+  it('offers resend for an existing account whose email is not confirmed', async () => {
+    supabaseMock.auth.signInWithPassword.mockResolvedValue({
+      data: { session: null, user: null },
+      error: { code: 'email_not_confirmed', message: 'Email not confirmed' },
+    })
+    renderAuth('/login')
+    await userEvent.type(await screen.findByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/has not verified its e-mail/i)
+    expect(supabaseMock.auth.verifyOtp).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Resend verification code' }))
+    expect(supabaseMock.auth.resend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'student@example.com',
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(/new verification code is on its way/i)
   })
 
   it('creates an account with a name, verifies a 6-digit OTP, and navigates to Home', async () => {
@@ -128,6 +151,66 @@ describe('Supabase authentication flows', () => {
       email: 'student@example.com',
       token: '123456',
       type: 'email',
+    })
+  })
+
+  it('does not route an obfuscated existing-account signup to OTP and offers resend', async () => {
+    supabaseMock.auth.signUp.mockResolvedValue({
+      data: {
+        session: null,
+        user: { id: 'student-1', email: 'student@example.com', identities: [] },
+      },
+      error: null,
+    })
+    renderAuth('/login')
+    await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
+    await userEvent.type(screen.getByLabelText('Full name'), 'Student Name')
+    await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/may already be registered/i)
+    expect(screen.queryByRole('heading', { name: 'Verify your e-mail' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Resend verification code' }))
+
+    expect(supabaseMock.auth.resend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'student@example.com',
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(/new verification code is on its way/i)
+    expect(screen.getByRole('button', { name: 'Resend verification code' })).toBeEnabled()
+  })
+
+  it('handles Supabase explicit already-registered errors without opening OTP verification', async () => {
+    supabaseMock.auth.signUp.mockResolvedValue({
+      data: { session: null, user: null },
+      error: { code: 'user_already_exists', message: 'User already registered' },
+    })
+    renderAuth('/login')
+    await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
+    await userEvent.type(screen.getByLabelText('Full name'), 'Student Name')
+    await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/may already be registered/i)
+    expect(screen.queryByRole('heading', { name: 'Verify your e-mail' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled()
+  })
+
+  it('shows Supabase resend errors and clears the resend loading state', async () => {
+    supabaseMock.auth.resend.mockResolvedValue({
+      error: { message: 'Email rate limit exceeded' },
+    })
+    renderAuth('/verify-email?email=student%40example.com')
+    await userEvent.click(await screen.findByRole('button', { name: 'Resend verification code' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email rate limit exceeded')
+    expect(screen.getByRole('button', { name: 'Resend verification code' })).toBeEnabled()
+    expect(supabaseMock.auth.resend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'student@example.com',
     })
   })
 

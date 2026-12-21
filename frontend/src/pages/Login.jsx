@@ -48,9 +48,10 @@ function DevLogin() {
 }
 
 function SupabaseLogin() {
-  const { signInSupabase, signUpSupabase } = useAuth()
+  const { signInSupabase, signUpSupabase, resendSignupOtpSupabase } = useAuth()
   const navigate = useNavigate()
   const [creatingAccount, setCreatingAccount] = useState(false)
+  const [existingAccount, setExistingAccount] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -63,17 +64,42 @@ function SupabaseLogin() {
     setBusy(true)
     setError('')
     setMessage('')
+    setExistingAccount(false)
     try {
       if (creatingAccount) {
         const normalizedEmail = email.trim().toLowerCase()
-        await signUpSupabase(name.trim(), normalizedEmail, password)
-        navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`)
+        const result = await signUpSupabase(name.trim(), normalizedEmail, password)
+        if (result.status === 'existing_account') {
+          setExistingAccount(true)
+          setMessage('This e-mail may already be registered. Sign in if it is verified, or resend a verification code if it is not.')
+        } else {
+          navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`)
+        }
       }
       else {
         await signInSupabase(email.trim(), password)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.')
+      if (err?.code === 'email_not_confirmed') {
+        setExistingAccount(true)
+        setMessage('This account has not verified its e-mail. Resend a verification code, then sign in.')
+      } else {
+        setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendVerificationCode() {
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      await resendSignupOtpSupabase(email.trim().toLowerCase())
+      setMessage('If this e-mail has an unverified signup, a new verification code is on its way.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend the verification code. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -89,7 +115,12 @@ function SupabaseLogin() {
         </Field>
       )}
       <Field label="E-mail" hint="Use any e-mail address you can access">
-        {(p) => <input {...p} className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />}
+        {(p) => <input {...p} className="input" type="email" required value={email} onChange={(e) => {
+          setEmail(e.target.value)
+          setExistingAccount(false)
+          setError('')
+          setMessage('')
+        }} autoComplete="email" />}
       </Field>
       <Field label="Password" hint="At least 6 characters.">
         {(p) => <input {...p} className="input" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />}
@@ -99,9 +130,19 @@ function SupabaseLogin() {
       <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={busy}>{creatingAccount ? 'Create account' : 'Sign in'}</Button>
         <Button type="button" variant="secondary" disabled={busy}
-                onClick={() => { setCreatingAccount((current) => !current); setError('') }}>
+                onClick={() => {
+                  setCreatingAccount((current) => !current)
+                  setExistingAccount(false)
+                  setError('')
+                  setMessage('')
+                }}>
           {creatingAccount ? 'Back to sign in' : 'Create account'}
         </Button>
+        {existingAccount && (
+          <Button type="button" variant="secondary" loading={busy} onClick={resendVerificationCode}>
+            Resend verification code
+          </Button>
+        )}
       </div>
       <p className="text-sm">
         <Link to="/forgot-password" className="text-brand-700 underline">Forgot password?</Link>

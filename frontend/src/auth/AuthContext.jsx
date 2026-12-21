@@ -30,6 +30,12 @@ function saveDevUser(user) {
   }
 }
 
+function isExistingAccountSignupError(error) {
+  return error?.code === 'user_already_exists' ||
+    error?.code === 'email_exists' ||
+    /user already registered/i.test(error?.message || '')
+}
+
 export function AuthProvider({ children }) {
   // status: loading | anonymous | ready
   const [status, setStatus] = useState('loading')
@@ -163,7 +169,11 @@ export function AuthProvider({ children }) {
     async (email, password) => {
       const { supabase } = await import('./supabaseClient')
       const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) throw new Error(error.message)
+      if (error) {
+        const authError = new Error(error.message)
+        authError.code = error.code
+        throw authError
+      }
       sessionRef.current = data.session
       await startSession({ id: data.user.id, email: data.user.email })
     },
@@ -178,7 +188,10 @@ export function AuthProvider({ children }) {
         password,
         options: { data: { name } },
       })
-      if (error) throw new Error(error.message)
+      if (error) {
+        if (isExistingAccountSignupError(error)) return { status: 'existing_account' }
+        throw new Error(error.message)
+      }
       if (data.session) {
         sessionRef.current = null
         identityRef.current = null
@@ -193,9 +206,25 @@ export function AuthProvider({ children }) {
         }
         throw new Error('Email OTP confirmation is not enabled. Enable email confirmations in Supabase before allowing sign-up.')
       }
+      if (!data.user) {
+        throw new Error('Supabase did not return a signup user. Please try again.')
+      }
+      if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return { status: 'existing_account' }
+      }
+      return { status: 'verification_required' }
     },
     [],
   )
+
+  const resendSignupOtpSupabase = useCallback(async (email) => {
+    const { supabase } = await import('./supabaseClient')
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: email.trim().toLowerCase(),
+    })
+    if (error) throw new Error(error.message)
+  }, [])
 
   const verifyEmailOtpSupabase = useCallback(
     async (email, token) => {
@@ -245,6 +274,7 @@ export function AuthProvider({ children }) {
       loginDev,
       signInSupabase,
       signUpSupabase,
+      resendSignupOtpSupabase,
       verifyEmailOtpSupabase,
       requestPasswordResetSupabase,
       updatePasswordSupabase,
@@ -258,6 +288,7 @@ export function AuthProvider({ children }) {
       loginDev,
       signInSupabase,
       signUpSupabase,
+      resendSignupOtpSupabase,
       verifyEmailOtpSupabase,
       requestPasswordResetSupabase,
       updatePasswordSupabase,
