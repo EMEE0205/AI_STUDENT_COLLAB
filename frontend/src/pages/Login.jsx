@@ -50,32 +50,44 @@ function DevLogin() {
 function SupabaseLogin() {
   const { signInSupabase, signUpSupabase } = useAuth()
   const navigate = useNavigate()
+  const [creatingAccount, setCreatingAccount] = useState(false)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
-  async function submit(kind) {
+  async function submit(event) {
+    event.preventDefault()
     setBusy(true)
     setError('')
     setMessage('')
     try {
-      if (kind === 'in') await signInSupabase(email.trim(), password)
-      else {
+      if (creatingAccount) {
         const normalizedEmail = email.trim().toLowerCase()
-        await signUpSupabase(normalizedEmail, password)
+        await signUpSupabase(name.trim(), normalizedEmail, password)
         navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`)
       }
+      else {
+        await signInSupabase(email.trim(), password)
+      }
     } catch (err) {
-      setError(err.message)
+      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <form className="card p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); submit('in') }}>
+    <form className="card p-5 space-y-4" onSubmit={submit}>
+      {creatingAccount && (
+        <Field label="Full name">
+          {(p) => <input {...p} className="input" type="text" required maxLength={100}
+                         autoComplete="name" value={name}
+                         onChange={(e) => setName(e.target.value)} />}
+        </Field>
+      )}
       <Field label="E-mail" hint="Use any e-mail address you can access">
         {(p) => <input {...p} className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />}
       </Field>
@@ -85,8 +97,11 @@ function SupabaseLogin() {
       {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
       {message && <p role="status" className="text-green-800 text-sm">{message}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" loading={busy}>Sign in</Button>
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => submit('up')}>Create account</Button>
+        <Button type="submit" loading={busy}>{creatingAccount ? 'Create account' : 'Sign in'}</Button>
+        <Button type="button" variant="secondary" disabled={busy}
+                onClick={() => { setCreatingAccount((current) => !current); setError('') }}>
+          {creatingAccount ? 'Back to sign in' : 'Create account'}
+        </Button>
       </div>
       <p className="text-sm">
         <Link to="/forgot-password" className="text-brand-700 underline">Forgot password?</Link>

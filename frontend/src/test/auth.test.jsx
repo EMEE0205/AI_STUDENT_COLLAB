@@ -106,16 +106,19 @@ describe('Supabase authentication flows', () => {
     expect(supabaseMock.auth.verifyOtp).not.toHaveBeenCalled()
   })
 
-  it('creates an account, verifies its OTP, and navigates to Home', async () => {
+  it('creates an account with a name, verifies a 6-digit OTP, and navigates to Home', async () => {
     renderAuth('/login')
+    await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
+    await userEvent.type(screen.getByLabelText('Full name'), 'Student Name')
     await userEvent.type(await screen.findByLabelText('E-mail'), 'student@example.com')
     await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
-    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
 
     expect(await screen.findByRole('heading', { name: 'Verify your e-mail' })).toBeInTheDocument()
     expect(supabaseMock.auth.signUp).toHaveBeenCalledWith({
       email: 'student@example.com',
       password: 'secure-pass',
+      options: { data: { name: 'Student Name' } },
     })
     await userEvent.type(screen.getByLabelText('Verification code'), '123456')
     await userEvent.click(screen.getByRole('button', { name: 'Verify e-mail' }))
@@ -126,6 +129,35 @@ describe('Supabase authentication flows', () => {
       token: '123456',
       type: 'email',
     })
+  })
+
+  it('clears and rejects a signup session when email confirmation is disabled', async () => {
+    supabaseMock.auth.signUp.mockResolvedValue({
+      data: {
+        session: { access_token: 'unverified-token' },
+        user: { id: 'student-1', email: 'student@example.com' },
+      },
+      error: null,
+    })
+    renderAuth('/login')
+    await userEvent.click(await screen.findByRole('button', { name: 'Create account' }))
+    await userEvent.type(screen.getByLabelText('Full name'), 'Student Name')
+    await userEvent.type(screen.getByLabelText('E-mail'), 'student@example.com')
+    await userEvent.type(screen.getByLabelText('Password'), 'secure-pass')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account', exact: true }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/email OTP confirmation is not enabled/i)
+    expect(supabaseMock.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(screen.queryByRole('heading', { name: 'Home' })).not.toBeInTheDocument()
+  })
+
+  it('rejects OTP values that are not exactly six digits', async () => {
+    renderAuth('/verify-email?email=student%40example.com')
+    await userEvent.type(await screen.findByLabelText('Verification code'), '12345')
+    await userEvent.click(screen.getByRole('button', { name: 'Verify e-mail' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter the 6-digit code from your e-mail.')
+    expect(supabaseMock.auth.verifyOtp).not.toHaveBeenCalled()
   })
 
   it('requests a password-reset link with the app reset route as redirect', async () => {

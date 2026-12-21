@@ -69,12 +69,15 @@ const STEPS = ['About you', 'Skills and roles', 'Availability and interests']
 export default function ProfileForm({ mode }) {
   const creating = mode === 'create'
   useDocumentTitle(creating ? 'Create your profile' : 'My profile')
-  const { profile, setProfile } = useAuth()
+  const { profile, identity, setProfile } = useAuth()
   const { roles, skills, levels, ready, error: catalogError } = useCatalog()
   const toast = useToast()
   const navigate = useNavigate()
 
-  const [form, setForm] = useState(() => emptyForm(creating ? null : profile))
+  const [form, setForm] = useState(() => ({
+    ...emptyForm(creating ? null : profile),
+    name: creating ? identity?.name || '' : profile.name,
+  }))
   const [step, setStep] = useState(0)
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)

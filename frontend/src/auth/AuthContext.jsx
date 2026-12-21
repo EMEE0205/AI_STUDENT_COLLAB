@@ -171,11 +171,26 @@ export function AuthProvider({ children }) {
   )
 
   const signUpSupabase = useCallback(
-    async (email, password) => {
+    async (name, email, password) => {
       const { supabase } = await import('./supabaseClient')
-      const { data, error } = await supabase.auth.signUp({ email, password })
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { name } },
+      })
       if (error) throw new Error(error.message)
       if (data.session) {
+        sessionRef.current = null
+        identityRef.current = null
+        setIdentity(null)
+        setProfile(null)
+        setStatus('anonymous')
+        try {
+          const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+          if (signOutError) throw signOutError
+        } catch (signOutError) {
+          throw new Error(`Could not clear the unverified Supabase session: ${signOutError.message || signOutError}`)
+        }
         throw new Error('Email OTP confirmation is not enabled. Enable email confirmations in Supabase before allowing sign-up.')
       }
     },
@@ -191,7 +206,11 @@ export function AuthProvider({ children }) {
         throw new Error('Email verification did not create an authenticated session. Please try again.')
       }
       sessionRef.current = data.session
-      await startSession({ id: data.user.id, email: data.user.email })
+      await startSession({
+        id: data.user.id,
+        email: data.user.email,
+        name: data.user.user_metadata?.name,
+      })
     },
     [startSession],
   )

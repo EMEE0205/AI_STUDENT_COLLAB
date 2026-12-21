@@ -4,6 +4,8 @@ import { useAuth } from '../auth/AuthContext'
 import { Button, Field } from '../components/ui'
 import { useDocumentTitle } from '../hooks'
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 function AuthPage({ title, children }) {
   return (
     <div className="min-h-screen">
@@ -31,6 +33,14 @@ export function VerifyEmail() {
 
   async function submit(event) {
     event.preventDefault()
+    if (!EMAIL_PATTERN.test(email.trim())) {
+      setError('Enter a valid e-mail address.')
+      return
+    }
+    if (!/^\d{6}$/.test(token.trim())) {
+      setError('Enter the 6-digit code from your e-mail.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -51,15 +61,16 @@ export function VerifyEmail() {
           <Link to="/login" className="btn-secondary inline-flex">Back to login</Link>
         </div>
       ) : (
-        <form onSubmit={submit} className="card p-5 space-y-4">
+        <form onSubmit={submit} noValidate className="card p-5 space-y-4">
           <p className="text-ink-soft">Enter the one-time code sent to your e-mail address.</p>
           <Field label="E-mail">
             {(p) => <input {...p} className="input" type="email" required autoComplete="email"
                            value={email} onChange={(event) => setEmail(event.target.value)} />}
           </Field>
           <Field label="Verification code">
-            {(p) => <input {...p} className="input" type="text" required autoComplete="one-time-code"
-                           inputMode="numeric" value={token} onChange={(event) => setToken(event.target.value)} />}
+            {(p) => <input {...p} className="input" type="text" required minLength={6} maxLength={6}
+                           pattern="[0-9]{6}" autoComplete="one-time-code" inputMode="numeric"
+                           value={token} onChange={(event) => setToken(event.target.value.replace(/\D/g, ''))} />}
           </Field>
           {error && <p role="alert" className="text-red-700 text-sm">{error}</p>}
           <Button type="submit" loading={busy}>Verify e-mail</Button>
